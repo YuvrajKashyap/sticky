@@ -1,32 +1,35 @@
 "use client";
 
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { StickyRequestError, requestJson } from "./api-request";
 
 type CommandResult = { data: unknown; error: { message: string } | null };
 type TableAction = "insert" | "update" | "delete";
 type Filter = { field: "id" | "user_id" | "task_id" | "list_id"; value: string | number | boolean };
 type StickyBrowserClient = NonNullable<ReturnType<typeof createSupabaseBrowserClient>>;
 
-async function apiRequest<T>(supabase: StickyBrowserClient, path: string, init: RequestInit = {}): Promise<T> {
+async function apiRequest<T>(supabase: StickyBrowserClient, path: string, init: RequestInit = {}, idempotencyKey?: string): Promise<T> {
+  const key = idempotencyKey ?? crypto.randomUUID();
   const { data } = await supabase.auth.getSession();
   const accessToken = data.session?.access_token;
-  if (!accessToken) throw new Error("Your Sticky session has expired. Sign in again.");
+  // Retryable: signing in again in another tab restores the session here too.
+  if (!accessToken) throw new StickyRequestError("Your Sticky session has expired. Sign in again.", true, 401);
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${accessToken}`);
   headers.set("Content-Type", "application/json");
-  if (init.method && init.method !== "GET") headers.set("Idempotency-Key", crypto.randomUUID());
-  const response = await fetch(path, { ...init, headers });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload?.error?.message ?? "Sticky could not save that change.");
-  return payload.data as T;
+  if (init.method && init.method !== "GET" && !headers.has("Idempotency-Key")) headers.set("Idempotency-Key", key);
+  return requestJson<T>(path, { ...init, headers });
 }
+
+/** Hands out the same sequence of keys each time one saved change is replayed. */
+type KeySource = () => string | undefined;
 
 class ApiTableCommand implements PromiseLike<CommandResult> {
   private action: TableAction | null = null;
   private payload: unknown;
   private readonly filters: Filter[] = [];
 
-  constructor(private readonly supabase: StickyBrowserClient, private readonly table: string) {}
+  constructor(private readonly supabase: StickyBrowserClient, private readonly table: string, private readonly nextKey: KeySource) {}
 
   insert(payload: unknown) {
     this.action = "insert";
@@ -62,7 +65,7 @@ class ApiTableCommand implements PromiseLike<CommandResult> {
     const response = await apiRequest<{ result: CommandResult }>(this.supabase, "/api/v1/web-command", {
       method: "POST",
       body: JSON.stringify({ kind: "table", table: this.table, action: this.action, payload: this.payload, filters: this.filters }),
-    });
+    }, this.nextKey());
     return response.result;
   }
 }
@@ -70,7 +73,14 @@ class ApiTableCommand implements PromiseLike<CommandResult> {
 export function createStickyPlatformClient() {
   const supabase = createSupabaseBrowserClient();
   if (!supabase) return null;
+  let replay: { id: string; count: number } | null = null;
+  const nextKey: KeySource = () => replay ? `${replay.id}.${replay.count++}` : undefined;
   return {
+    /** Runs one saved change; repeating it with the same id is safe on the server. */
+    async withKeys<T>(id: string, operation: () => Promise<T>): Promise<T> {
+      replay = { id, count: 0 };
+      try { return await operation(); } finally { replay = null; }
+    },
     auth: supabase.auth,
     realtime: supabase,
     async authenticateRealtime() {
@@ -80,13 +90,13 @@ export function createStickyPlatformClient() {
       await supabase.realtime.setAuth(accessToken);
     },
     from(table: string) {
-      return new ApiTableCommand(supabase, table);
+      return new ApiTableCommand(supabase, table, nextKey);
     },
     async rpc(name: string, args: Record<string, unknown>): Promise<CommandResult> {
       const response = await apiRequest<{ result: CommandResult }>(supabase, "/api/v1/web-command", {
         method: "POST",
         body: JSON.stringify({ kind: "rpc", name, args }),
-      });
+      }, nextKey());
       return response.result;
     },
     request<T>(path: string, init?: RequestInit) {

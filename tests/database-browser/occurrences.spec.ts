@@ -48,9 +48,10 @@ test("dashboard retires yesterday and history corrects only that occurrence", as
     await page.getByRole("button", { name: "Routine history", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Routine history", exact: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("not completed", { exact: true })).toBeVisible();
-    await dialog.getByLabel(`Status for ${yesterday}`, { exact: true }).selectOption("completed");
-    await expect(dialog.getByText("1 completed · 100% completion", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: `${yesterdayLabel}: Missed` }).click();
+    await dialog.getByRole("group", { name: `Status for ${yesterday}`, exact: true }).getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: `${yesterdayLabel}: Done` })).toBeVisible();
+    await expect(dialog.getByText("1 of 1 day done", { exact: true })).toBeVisible();
     await expect.poll(async () => (await owner.client.from("tasks").select("is_completed").eq("id", taskId).single()).data?.is_completed).toBe(true);
     const todayAfter = await owner.client.from("tasks").select("*").eq("id", todayBefore.data!.id).single();
     expect(todayAfter.data).toEqual(todayBefore.data);

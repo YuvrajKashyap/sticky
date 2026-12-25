@@ -1,6 +1,7 @@
-import type { CalendarEventDto, CalendarRangeInput } from "@sticky/contracts";
+import { isNamedTimeZone, type CalendarEventDto, type CalendarRangeInput } from "@sticky/contracts";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { rrulestr } from "rrule";
+import { zonedDateKeyAt } from "./daily-agenda";
 import { StickyDomainError } from "./errors";
 
 type Schedule = Pick<CalendarEventDto, "allDay" | "startAt" | "endAt" | "startDate" | "endDate" | "timezone" | "recurrence">;
@@ -67,8 +68,20 @@ export function validateCalendarRecurrence(event: Schedule) {
 export function expandCalendarEvents(events: CalendarEventDto[], range: CalendarRangeInput): CalendarEventDto[] {
   const from = new Date(range.from).getTime();
   const to = new Date(range.to).getTime();
+  // An all-day event has dates, not instants, so compare it with the local
+  // days the range touches. The range end is exclusive.
+  const rangeDays = new Map<string, { first: string; last: string }>();
+  const daysIn = (timezone: string) => {
+    let days = rangeDays.get(timezone);
+    if (!days) {
+      const zone = isNamedTimeZone(timezone) ? timezone : "America/Chicago";
+      days = { first: zonedDateKeyAt(new Date(from), zone), last: zonedDateKeyAt(new Date(to - 1), zone) };
+      rangeDays.set(timezone, days);
+    }
+    return days;
+  };
   const overlaps = (event: CalendarEventDto) => event.allDay
-    ? event.startDate! < range.to.slice(0, 10) && event.endDate! > range.from.slice(0, 10)
+    ? event.startDate! <= daysIn(range.timezone ?? event.timezone).last && event.endDate! > daysIn(range.timezone ?? event.timezone).first
     : new Date(event.startAt!).getTime() < to && new Date(event.endAt!).getTime() > from;
   const results: CalendarEventDto[] = [];
   for (const event of events) {

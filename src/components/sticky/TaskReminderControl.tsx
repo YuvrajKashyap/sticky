@@ -2,8 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
-import { BellOff, BellRing, Bot, CalendarDays, Clock3, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Bell, BellOff, BellRing, Bot, CalendarDays, ChevronDown, Clock3, Trash2 } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 import { createStickyPlatformClient } from "@/lib/sticky/api-client";
 import type { StickyTask } from "@/types/sticky";
 import {
@@ -26,6 +26,13 @@ type Reminder = {
   version: number;
 };
 
+const whenFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const leadLabels: Record<number, string> = { 0: "At due time", 60: "1 hour before", 1440: "1 day before" };
+
+function leadLabel(minutes: number) {
+  return leadLabels[minutes] ?? `${minutes} min before`;
+}
+
 export function TaskReminderControl({ task }: { task: StickyTask }) {
   const client = useMemo(() => createStickyPlatformClient(), []);
   const queryClient = useQueryClient();
@@ -33,38 +40,48 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
   const [customTime, setCustomTime] = useState("");
   const [customMinutes, setCustomMinutes] = useState("");
   const [openPanel, setOpenPanel] = useState<"date" | "time" | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; failed?: boolean } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  // Nothing can be scheduled before sign-in, so say that instead of failing oddly.
+  const request = <T,>(path: string, init: RequestInit) => {
+    if (!client) throw new Error("Sign in to use reminders.");
+    return client.request<T>(path, init);
+  };
+  const reportFailure = (error: Error) => setMessage({ text: error.message, failed: true });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["reminders", task.id] });
   const reminders = useQuery({
     queryKey: ["reminders", task.id],
     enabled: Boolean(client),
     queryFn: () => client!.request<{ reminders: Reminder[] }>(`/api/v1/reminders?taskId=${task.id}`),
   });
   const createReminder = useMutation({
-    mutationFn: (body: object) => client!.request(`/api/v1/tasks/${task.id}/reminders`, {
+    mutationFn: async (body: object) => request(`/api/v1/tasks/${task.id}/reminders`, {
       method: "POST",
       body: JSON.stringify({ ...body, channels: ["poke"] }),
     }),
     onSuccess: () => {
-      setMessage("Reminder scheduled.");
+      setMessage({ text: "Reminder scheduled." });
       setCustomDate("");
       setCustomTime("");
       setCustomMinutes("");
       setOpenPanel(null);
-      void queryClient.invalidateQueries({ queryKey: ["reminders", task.id] });
+      void refresh();
     },
-    onError: (error) => setMessage(error.message),
+    onError: reportFailure,
   });
-  const deleteReminder = useMutation({
-    mutationFn: (reminderId: string) =>
-      client!.request(`/api/v1/reminders/${reminderId}`, {
-        method: "DELETE",
-        body: "{}",
-      }),
-    onSuccess: () => {
-      setMessage("Reminder deleted.");
-      void queryClient.invalidateQueries({ queryKey: ["reminders", task.id] });
+  const deleteReminders = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const results = await Promise.allSettled(ids.map((id) => request(`/api/v1/reminders/${id}`, { method: "DELETE", body: "{}" })));
+      const failed = results.filter((result) => result.status === "rejected");
+      if (failed.length) {
+        throw new Error(ids.length === 1 ? failed[0].reason.message : `${failed.length} of ${ids.length} reminders could not be turned off. Try again.`);
+      }
     },
-    onError: (error) => setMessage(error.message),
+    onSuccess: (_result, ids) => setMessage({ text: ids.length === 1 ? "Reminder turned off." : `${ids.length} reminders turned off.` }),
+    onError: reportFailure,
+    // Some may have been removed even when another failed.
+    onSettled: () => void refresh(),
   });
   const canUseRelative = Boolean(task.dueDate && task.dueTime);
   const customReady = Boolean(customDate && customTime);
@@ -73,19 +90,18 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
     && Number.isInteger(parsedCustomMinutes)
     && parsedCustomMinutes >= 0
     && parsedCustomMinutes <= 525600;
-  const activeReminders = reminders.data?.reminders.filter((reminder) => reminder.status === "scheduled") ?? [];
-  const activeReminder = activeReminders[0] ?? null;
-
-  function disableReminder() {
-    if (activeReminder) deleteReminder.mutate(activeReminder.id);
-  }
+  const activeReminders = (reminders.data?.reminders.filter((reminder) => reminder.status === "scheduled") ?? [])
+    .sort((a, b) => a.remindAt.localeCompare(b.remindAt));
+  const relativeReminder = (minutes: number) => activeReminders.find((reminder) => reminder.kind === "relative" && reminder.relativeMinutes === minutes);
+  const pending = createReminder.isPending || deleteReminders.isPending;
+  const summary = activeReminders.length
+    ? whenFormat.format(new Date(activeReminders[0].remindAt)) + (activeReminders.length > 1 ? ` +${activeReminders.length - 1}` : "")
+    : reminders.isLoading ? "Loading…" : reminders.isError ? "Could not load" : "Off";
 
   function toggleRelativeReminder(minutes: number) {
-    if (activeReminder?.kind === "relative" && activeReminder.relativeMinutes === minutes) {
-      disableReminder();
-      return;
-    }
-    createReminder.mutate({ kind: "relative", relativeMinutes: minutes });
+    const existing = relativeReminder(minutes);
+    if (existing) deleteReminders.mutate([existing.id]);
+    else createReminder.mutate({ kind: "relative", relativeMinutes: minutes });
   }
 
   function addCustomReminder() {
@@ -104,29 +120,41 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
 
   return (
     <section className="reminder-card" aria-label="Task reminders">
-      <div className="mini-section-title"><BellRing size={16} />Agent reminder{activeReminders.length ? <strong>{activeReminders.length}</strong> : null}</div>
+      <button
+        type="button"
+        className={`reminder-toggle${activeReminders.length ? " on" : ""}`}
+        aria-expanded={expanded}
+        aria-controls={expanded ? bodyId : undefined}
+        onClick={() => setExpanded((current) => !current)}
+      >
+        {activeReminders.length ? <BellRing size={16} aria-hidden="true" /> : <Bell size={16} aria-hidden="true" />}
+        <span>Reminder: {summary}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      {expanded ? <div className="reminder-body" id={bodyId}>
+      {reminders.isError ? <p className="reminder-message failed" role="alert">Reminders could not load. <button type="button" onClick={() => void reminders.refetch()}>Retry</button></p> : null}
       <p className="helper-copy">
-        <Bot size={14} /> Poke stays off until you choose a reminder. Select when it should message you; select the same option again or choose Off to stop it.
+        <Bot size={14} /> Poke stays off until you choose a reminder. Select when it should message you; select the same option again to remove it, or choose Off to remove them all.
       </p>
       <div className="reminder-presets" aria-label="Poke reminder timing">
         <button
           type="button"
-          className={!activeReminder ? "active" : ""}
-          aria-pressed={!activeReminder}
-          disabled={!activeReminder || deleteReminder.isPending}
-          onClick={disableReminder}
+          className={activeReminders.length ? "" : "active"}
+          aria-pressed={!activeReminders.length}
+          disabled={!activeReminders.length || pending}
+          onClick={() => deleteReminders.mutate(activeReminders.map((reminder) => reminder.id))}
         >
           <BellOff size={13} /> Off
         </button>
         {[{ label: "At time", minutes: 0 }, { label: "10 min", minutes: 10 }, { label: "30 min", minutes: 30 }, { label: "1 hour", minutes: 60 }, { label: "1 day", minutes: 1440 }].map((preset) => {
-          const selected = activeReminder?.kind === "relative" && activeReminder.relativeMinutes === preset.minutes;
+          const selected = Boolean(relativeReminder(preset.minutes));
           return (
             <button
               key={preset.minutes}
               type="button"
               className={selected ? "active" : ""}
               aria-pressed={selected}
-              disabled={!canUseRelative || createReminder.isPending || deleteReminder.isPending}
+              disabled={!canUseRelative || pending}
               onClick={() => toggleRelativeReminder(preset.minutes)}
             >
               {preset.label}
@@ -146,7 +174,7 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
           value={customMinutes}
           placeholder="45"
           aria-label="Minutes before due"
-          disabled={!canUseRelative || createReminder.isPending || deleteReminder.isPending}
+          disabled={!canUseRelative || pending}
           onChange={(event) => setCustomMinutes(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") addCustomRelativeReminder();
@@ -156,7 +184,7 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
         <button
           type="button"
           aria-label="Set custom reminder"
-          disabled={!canUseRelative || !customMinutesReady || createReminder.isPending || deleteReminder.isPending}
+          disabled={!canUseRelative || !customMinutesReady || pending}
           onClick={addCustomRelativeReminder}
         >
           Set
@@ -178,7 +206,7 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
             ariaLabel={customTime ? `Reminder time: ${captureTimeLabel(customTime)}` : "Pick a reminder time"}
             onClick={() => setOpenPanel((current) => (current === "time" ? null : "time"))}
           />
-          <button type="button" className="reminder-add" disabled={!customReady} onClick={addCustomReminder}>Add</button>
+          <button type="button" className="reminder-add" disabled={!customReady || pending} onClick={addCustomReminder}>Add</button>
         </div>
         <AnimatePresence initial={false}>
           {openPanel ? (
@@ -207,11 +235,11 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
           <div className="scheduled-reminder" key={reminder.id}>
             <span>{reminderTime}</span>
             <div className="scheduled-reminder-actions">
-              <small>{reminder.kind === "relative" ? `${reminder.relativeMinutes === 0 ? "At due time" : `${reminder.relativeMinutes} min before`} · Poke` : "Custom time · Poke"}</small>
+              <small>{reminder.kind === "relative" ? `${leadLabel(reminder.relativeMinutes ?? 0)} · Poke` : "Custom time · Poke"}</small>
               <button
                 type="button"
-                onClick={() => deleteReminder.mutate(reminder.id)}
-                disabled={deleteReminder.isPending && deleteReminder.variables === reminder.id}
+                onClick={() => deleteReminders.mutate([reminder.id])}
+                disabled={pending}
                 aria-label={`Turn off Poke reminder scheduled for ${reminderTime}`}
               >
                 <Trash2 size={14} />
@@ -220,7 +248,8 @@ export function TaskReminderControl({ task }: { task: StickyTask }) {
           </div>
         );
       })}
-      {message ? <p className="reminder-message" role="status">{message}</p> : null}
+      {message ? <p className={`reminder-message${message.failed ? " failed" : ""}`} role={message.failed ? "alert" : "status"}>{message.text}</p> : null}
+      </div> : null}
     </section>
   );
 }

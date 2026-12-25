@@ -1,0 +1,532 @@
+/* ----------------------------------------------------------------------
+   17b · Mobile console — thumb-first Arc Aurora (≤860px)
+   Phone-only refinements. Desktop layout above is untouched: this block
+   comes later in source order and only overrides at the same specificity.
+   ---------------------------------------------------------------------- */
+
+@media (max-width: 860px) {
+  :root {
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-t: env(safe-area-inset-top, 0px);
+    --dock-h: 56px;
+  }
+
+  /* ---- Seamless top strip: no panel, no boxes. A small brand mark, ghost
+     text chips with lit color dots, and a quiet + at the end. The active
+     chip carries the shared glow pill that glides between chips. ---- */
+  .list-rail {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    gap: 2px;
+    padding: calc(var(--safe-t) + 12px) 14px 4px;
+    background: transparent;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+
+  .brand-block {
+    padding: 0;
+    flex: none;
+    margin-right: 10px;
+  }
+
+  .brand-symbol {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* Create is a quiet ghost + at the far end of the strip */
+  .new-list-button {
+    order: 10;
+    padding: 0;
+    width: 44px;
+    height: 44px;
+    margin-left: 0;
+    justify-content: center;
+    flex: none;
+    background: none;
+    box-shadow: none;
+    color: var(--ink-faint);
+  }
+
+  .new-list-button span {
+    display: none;
+  }
+
+  .new-list-button:active {
+    color: var(--accent);
+  }
+
+  /* New lists start from a ghost chip after the last list */
+  .rail-add-list-button {
+    order: 9;
+    flex: none;
+    gap: 5px;
+    min-height: 44px;
+    margin: 0;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    white-space: nowrap;
+    color: var(--ink-faint);
+  }
+
+  /* "All tasks" speaks the same ghost-chip language as the lists */
+  .rail-primary-nav button {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: none;
+    box-shadow: none;
+    font-size: 0.88rem;
+    color: var(--ink-faint);
+  }
+
+  .rail-primary-nav button svg {
+    display: none;
+  }
+
+  .rail-primary-nav button.active {
+    background: none;
+    box-shadow: none;
+    color: var(--ink);
+  }
+
+  .rail-primary-nav button.active .rail-count {
+    color: var(--accent);
+  }
+
+  .rail-count {
+    font-size: 0.72rem;
+  }
+
+  /* Momentum chip scroller: no scrollbar, edges dissolve into the canvas */
+  .list-stack {
+    gap: 0;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 30px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 30px), transparent);
+  }
+
+  .list-stack::-webkit-scrollbar {
+    display: none;
+  }
+
+  .list-tab-wrap {
+    scroll-snap-align: start;
+  }
+
+  /* The board-visibility slip and count digits read as clutter at this
+     size; the chip is just a dot and a name. */
+  .list-board-toggle,
+  .list-tab-counts {
+    display: none;
+  }
+
+  .list-tab {
+    padding: 8px 11px;
+    border-radius: 10px;
+    background: none;
+    box-shadow: none;
+    font-size: 0.88rem;
+    color: var(--ink-faint);
+  }
+
+  .list-tab.active {
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .list-tab.active .list-tab-dot {
+    transform: scale(1.3);
+  }
+
+  .list-tab-dot {
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .list-tab-active-glow {
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  /* ---- Workspace title: tighter so content wins the fold ---- */
+  .workspace-topbar {
+    padding: 16px 16px 8px;
+    /* The fade-down animation's `both` fill leaves an identity transform,
+       which would trap the fixed dock inside this header. Drop it on mobile
+       so the dock, search bar, and settings popover pin to the viewport. */
+    animation: none;
+  }
+
+  .workspace-title h2 {
+    font-size: 1.32rem;
+  }
+
+  .workspace-title .eyebrow {
+    display: none;
+  }
+
+  /* One quiet line of numbers, then one line of controls, then tasks. */
+  .metric-strip {
+    flex-wrap: nowrap;
+    gap: 9px;
+    margin-top: 3px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .metric-strip > span:not(.save-status) {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .metric-strip .save-status {
+    margin-left: auto;
+    padding: 2px 8px;
+  }
+
+  .task-view-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    margin: 0 14px;
+    min-width: 0;
+  }
+
+  .task-view-row .task-filter-bar {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+    padding: 4px;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  }
+
+  .task-view-row .task-filter-bar button {
+    min-height: 40px;
+    padding: 0 11px;
+  }
+
+  /* Sort order as three icons; their full names stay for screen readers. */
+  .task-view-row .task-sort-row {
+    flex: none;
+    margin: 0;
+  }
+
+  .task-view-row .task-sort-row > span,
+  .task-sort-control .sort-name {
+    display: none;
+  }
+
+  .task-view-row .task-sort-control button {
+    justify-content: center;
+    width: 38px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  /* ---- Floating console dock: the tools become a thumb bar ---- */
+  .workspace-tools {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--safe-b) + 10px);
+    transform: translateX(-50%);
+    z-index: 48;
+    align-self: auto;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 5px;
+    padding: 7px 10px;
+    max-width: calc(calc(100 * var(--vw)) - 16px);
+    background: color-mix(in srgb, var(--surface) 93%, transparent);
+    box-shadow: var(--paper-ring), 0 20px 44px -14px rgba(0, 0, 0, 0.8);
+    animation: dock-rise 0.5s 0.1s var(--ease-out) both;
+  }
+
+  .workspace-tools.search-expanded {
+    flex-wrap: nowrap;
+  }
+
+  @keyframes dock-rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 24px);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+
+  .tool-button,
+  .profile-appearance-trigger,
+  .workspace-find-trigger,
+  .workspace-find-control:not(.expanded) {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Search takes over the dock in place: siblings step aside, input fills the bar */
+  .workspace-tools.search-expanded > *:not(.workspace-find-anchor) {
+    display: none;
+  }
+
+  /* The results jump list rises from the dock instead of dropping down */
+  .search-results-panel {
+    top: auto;
+    bottom: calc(100% + 14px);
+    left: -2px;
+    right: -2px;
+    width: auto;
+    animation-name: search-panel-up;
+  }
+
+  @keyframes search-panel-up {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .search-results-list {
+    max-height: calc(44 * var(--vh));
+  }
+
+  .workspace-tools.search-expanded {
+    width: calc(calc(100 * var(--vw)) - 16px);
+  }
+
+  .workspace-find-control.expanded {
+    position: relative;
+    width: 100%;
+    flex: 1;
+    height: 40px;
+    box-shadow: inset 0 0 0 1.5px var(--accent-soft-2);
+  }
+
+  .workspace-find-control.expanded input {
+    font-size: 1rem;
+  }
+
+  /* Appearance / accent popover opens upward off the dock */
+  .preference-controls {
+    position: fixed;
+    top: auto;
+    right: 10px;
+    left: 10px;
+    bottom: calc(var(--safe-b) + var(--dock-h) + 16px);
+    width: auto;
+    max-height: calc(72 * var(--vh));
+    overflow-y: auto;
+  }
+
+  /* ---- Board: clear the dock and the pager, roomier taps ---- */
+  .board-scroll {
+    padding: 12px 14px calc(var(--dock-h) + var(--safe-b) + 58px);
+  }
+
+  /* ---- List pager: a glowing rail of list-coloured dots over the dock.
+     The front page's dot stretches into a lit pill; tap any dot to jump. */
+  .board-pager {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--safe-b) + var(--dock-h) + 22px);
+    transform: translateX(-50%);
+    z-index: 47;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: var(--paper-ring), 0 14px 30px -14px rgba(0, 0, 0, 0.8);
+    animation: dock-rise 0.5s 0.18s var(--ease-out) both;
+  }
+
+  .board-pager-dot {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  .board-pager-dot::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ink-faint);
+    opacity: 0.5;
+    transition: width 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity 0.22s var(--ease-out), background 0.22s var(--ease-out),
+      box-shadow 0.22s var(--ease-out);
+  }
+
+  .board-pager-dot.active::before {
+    width: 20px;
+    opacity: 1;
+    background: var(--pager-glow, var(--accent));
+    box-shadow: 0 0 10px 0 var(--pager-glow, var(--accent));
+  }
+
+  .board-pager-dot.color-sun { --pager-glow: var(--sun-edge); }
+  .board-pager-dot.color-coral { --pager-glow: var(--coral-edge); }
+  .board-pager-dot.color-mint { --pager-glow: var(--mint-edge); }
+  .board-pager-dot.color-sky { --pager-glow: var(--sky-edge); }
+  .board-pager-dot.color-violet { --pager-glow: var(--violet-edge); }
+  .board-pager-dot.color-ink { --pager-glow: var(--ink-edge); }
+  .board-pager-dot.color-ember { --pager-glow: var(--ember-edge); }
+  .board-pager-dot.color-rose { --pager-glow: var(--rose-edge); }
+  .board-pager-dot.color-lime { --pager-glow: var(--lime-edge); }
+  .board-pager-dot.color-teal { --pager-glow: var(--teal-edge); }
+  .board-pager-dot.color-azure { --pager-glow: var(--azure-edge); }
+  .board-pager-dot.color-magenta { --pager-glow: var(--magenta-edge); }
+
+  .task-card {
+    padding: 12px 10px 12px 13px;
+  }
+
+  .task-actions {
+    gap: 0;
+    margin: -6px -8px -6px 0;
+  }
+
+  .task-actions button {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+
+  /* Holding the handle moves a card anywhere, so the arrows give their room
+     to full-size buttons. Screen readers and keyboards still reach them. */
+  .task-actions .task-move {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .board-add-task,
+  .completed-toggle {
+    min-height: 46px;
+  }
+
+  .quick-capture input {
+    font-size: 1rem;
+  }
+
+  /* ---- Task details: a bottom sheet that rises into view ---- */
+  .details-panel {
+    width: calc(100 * var(--vw));
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    transform: translateY(100%);
+    transition: transform 0.4s var(--ease-out);
+    box-shadow: 0 -22px 54px -22px rgba(0, 0, 0, 0.85);
+  }
+
+  .details-open .details-panel {
+    transform: translateY(0);
+  }
+
+  .details-panel.empty-details {
+    visibility: hidden;
+    transform: translateY(100%);
+  }
+
+  .details-open .details-panel.empty-details {
+    visibility: visible;
+    transform: translateY(0);
+  }
+
+  /* Grabber handle — the "drag me" affordance */
+  .details-panel::before {
+    content: "";
+    position: absolute;
+    top: calc(var(--safe-t) + 7px);
+    left: 50%;
+    width: 42px;
+    height: 5px;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: var(--ink-faint);
+    opacity: 0.55;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  .details-scroll {
+    padding-top: calc(var(--safe-t) + 26px);
+    padding-bottom: calc(28px + var(--safe-b));
+  }
+
+  /* Subtasks on the phone: thumb-sized targets, tools always lit */
+  .subtask-form input {
+    min-height: 46px;
+    font-size: 1rem;
+  }
+
+  .subtask-form button {
+    width: 46px;
+    border-radius: 12px;
+  }
+
+  .subtask-row {
+    padding: 12px 12px 10px;
+    gap: 12px;
+  }
+
+  .subtask-check {
+    width: 26px;
+    height: 26px;
+    margin-top: 4px;
+  }
+
+  .subtask-main {
+    gap: 9px;
+  }
+
+  .subtask-title {
+    font-size: 1rem;
+  }
+
+  .subtask-date-chip {
+    min-height: 34px;
+    padding: 5px 13px;
+    font-size: 0.78rem;
+  }
+
+  .subtask-move,
+  .subtask-drag,
+  .subtask-delete {
+    width: 34px;
+    height: 34px;
+    opacity: 1;
+  }
+
+  .subtask-move:disabled {
+    opacity: 0.25 !important;
+  }
+
+  /* Full-screen overlays (overview, pulse, calendar sheets) dodge the notch */
+  .calendar-layout {
+    padding-bottom: calc(var(--dock-h) + var(--safe-b) + 24px);
+  }
+}

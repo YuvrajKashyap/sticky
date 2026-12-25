@@ -1,8 +1,9 @@
 type Document = Record<string, unknown>;
 type Change = { path: string[]; value: unknown };
 type PendingSave = {
+  id: string;
   patch: Change[];
-  operation: () => Promise<unknown>;
+  operation: (saveId: string) => Promise<unknown>;
   key?: string;
   readyAt: number;
   started: boolean;
@@ -58,7 +59,20 @@ function apply(value: Document, patch: Change[], collections: Set<string>): Docu
   return result;
 }
 
-/** Serializes writes, rebases optimistic record changes, and rejects stale reads. */
+export type StalledSave = { error: unknown; retry: () => void; discard: () => void };
+
+export type PersistenceOptions = {
+  /** True when a failed write may succeed later, so the change must be kept. */
+  isRetryable?: (error: unknown) => boolean;
+  /** Called with the waiting write when saving pauses, and null once it moves on. */
+  onStall?: (stalled: StalledSave | null) => void;
+};
+
+/**
+ * Serializes writes, rebases optimistic record changes, and rejects stale reads.
+ * A write that could not reach the server pauses the queue with every change
+ * still on screen until it is retried or discarded. A refused write is undone.
+ */
 export class WorkspacePersistence<T extends object> {
   private base: Document = {};
   private pending: PendingSave[] = [];
@@ -68,7 +82,11 @@ export class WorkspacePersistence<T extends object> {
   private active = true;
   private readonly collections: Set<string>;
 
-  constructor(private readonly read: () => T, private readonly write: (value: T) => void) {
+  constructor(
+    private readonly read: () => T,
+    private readonly write: (value: T) => void,
+    private readonly options: PersistenceOptions = {},
+  ) {
     this.collections = new Set(Object.entries(read()).filter(([, value]) => Array.isArray(value)).map(([key]) => key));
   }
 
@@ -80,7 +98,7 @@ export class WorkspacePersistence<T extends object> {
     this.readRevision += 1;
   }
 
-  save(before: T, operation: () => Promise<unknown>, options?: { key: string; delayMs: number }): Promise<void> {
+  save(before: T, operation: (saveId: string) => Promise<unknown>, options?: { key: string; delayMs: number }): Promise<void> {
     const after = this.read();
     if (!this.busy) this.base = document(before);
     const patch = changes(document(before), document(after));
@@ -93,6 +111,7 @@ export class WorkspacePersistence<T extends object> {
       return previous.promise;
     }
     const entry: PendingSave = {
+      id: crypto.randomUUID(),
       patch, operation, key: options?.key,
       readyAt: Date.now() + (options?.delayMs ?? 0),
       started: false, promise: Promise.resolve(),
@@ -104,7 +123,7 @@ export class WorkspacePersistence<T extends object> {
           await new Promise(resolve => setTimeout(resolve, entry.readyAt - Date.now()));
         }
         entry.started = true;
-        await entry.operation();
+        await this.attempt(entry);
         this.base = apply(this.base, entry.patch, this.collections);
       } finally {
         this.pending.shift();
@@ -119,6 +138,23 @@ export class WorkspacePersistence<T extends object> {
     entry.promise = run;
     this.tail = run.catch(() => undefined);
     return run;
+  }
+
+  /** Runs one write, waiting for a decision each time the server is unreachable. */
+  private async attempt(entry: PendingSave) {
+    for (;;) {
+      try {
+        await entry.operation(entry.id);
+        return;
+      } catch (error) {
+        if (!this.active || !this.options.isRetryable?.(error)) throw error;
+        const retry = await new Promise<boolean>((resolve) => {
+          this.options.onStall?.({ error, retry: () => resolve(true), discard: () => resolve(false) });
+        });
+        this.options.onStall?.(null);
+        if (!retry) throw error;
+      }
+    }
   }
 
   async refresh(fetchSnapshot: () => Promise<T>): Promise<boolean> {

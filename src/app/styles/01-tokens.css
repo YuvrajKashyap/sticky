@@ -1,0 +1,110 @@
+/* ----------------------------------------------------------------------
+   1 · Tokens
+   ---------------------------------------------------------------------- */
+
+:root {
+  /* Ice ink on deep space */
+  --ink: #eaf2ff;
+  --ink-soft: #a9b9dd;
+  --ink-faint: #6b7899;
+
+  /* The void and its glass */
+  --canvas: #05070f;
+  --surface: rgba(21, 29, 60, 0.52);
+  --surface-raised: rgba(32, 42, 80, 0.6);
+  --surface-sunken: rgba(9, 13, 30, 0.6);
+  --line: rgba(150, 180, 255, 0.14);
+  --line-strong: rgba(150, 180, 255, 0.28);
+  --hud-line: rgba(94, 224, 255, 0.32);
+
+  /* Arc cyan with a violet undertow */
+  --accent: #5ee0ff;
+  --accent-bright: #9ceeff;
+  --accent-deep: #6a5cff;
+  --accent-rgb: 94, 224, 255;
+  --accent-soft: rgba(94, 224, 255, 0.1);
+  --accent-soft-2: rgba(94, 224, 255, 0.22);
+  --accent-ink: #bfeaff;
+  --on-accent: #051323;
+
+  --neon-cyan: #5ee0ff;
+  --neon-cyan-rgb: 94, 224, 255;
+
+  /* States */
+  --danger: #ff5d7a;
+  --danger-soft: rgba(255, 93, 122, 0.15);
+  --danger-ink: #ffaebd;
+  --success: #3ce8a8;
+  --success-soft: rgba(60, 232, 168, 0.14);
+  --warning: #ffc14d;
+  --warning-soft: rgba(255, 193, 77, 0.15);
+
+  /* Glass optics: specular top edge + luminous seam + void depth */
+  --paper-ring: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(150, 180, 255, 0.12);
+  --shadow-paper: 0 1px 2px rgba(1, 3, 10, 0.5), 0 4px 12px rgba(1, 3, 10, 0.45),
+    0 18px 36px -12px rgba(1, 3, 10, 0.6);
+  --shadow-lift: 0 2px 3px rgba(1, 3, 10, 0.55), 0 8px 20px rgba(1, 3, 10, 0.5),
+    0 28px 56px -14px rgba(1, 3, 10, 0.7), 0 0 34px -8px rgba(var(--accent-rgb), 0.3);
+  --shadow-float: 0 4px 8px rgba(1, 3, 10, 0.6), 0 20px 46px rgba(1, 3, 10, 0.65),
+    0 50px 110px -22px rgba(1, 3, 10, 0.8), 0 0 48px -8px rgba(var(--accent-rgb), 0.25);
+  --shadow-column: 0 1px 2px rgba(1, 3, 10, 0.5), 0 6px 18px rgba(1, 3, 10, 0.45),
+    0 26px 52px -16px rgba(1, 3, 10, 0.65);
+
+  /* Channel colors — instrument signals */
+  --sun-tint: #2e2712;
+  --sun-strong: #46390f;
+  --sun-edge: #ffc14d;
+  --sun-ink: #ffe3a1;
+  --coral-tint: #33121e;
+  --coral-strong: #4d1830;
+  --coral-edge: #ff5d7a;
+  --coral-ink: #ffb3c4;
+  --mint-tint: #0b3226;
+  --mint-edge: #3ce8a8;
+  --mint-ink: #b8f5de;
+  --sky-tint: #0a2c3f;
+  --sky-edge: #5ee0ff;
+  --sky-ink: #c0efff;
+  --violet-tint: #191345;
+  --violet-edge: #8f7bff;
+  --violet-ink: #d3c9ff;
+  --ink-tint: #161d33;
+  --ink-edge: #7e8cb0;
+  --ink-ink: #d5ddf0;
+  --ember-tint: #33200e;
+  --ember-edge: #ff8a3d;
+  --ember-ink: #ffcfa8;
+  --rose-tint: #33122a;
+  --rose-edge: #ff7ab8;
+  --rose-ink: #ffc2e0;
+  --lime-tint: #26330e;
+  --lime-edge: #b8f04d;
+  --lime-ink: #e2f7b0;
+  --teal-tint: #0b332e;
+  --teal-edge: #2fd6c3;
+  --teal-ink: #aef2ea;
+  --azure-tint: #12203d;
+  --azure-edge: #4d8cff;
+  --azure-ink: #bcd4ff;
+  --magenta-tint: #2a1038;
+  --magenta-edge: #e05dff;
+  --magenta-ink: #f0c2ff;
+
+  /* Type */
+  --font-ui: "Rajdhani", "Segoe UI", system-ui, sans-serif;
+  --font-hand: "Orbitron", "Segoe UI", sans-serif;
+  --font-mono: "Share Tech Mono", "Consolas", monospace;
+
+  /* Rhythm — glass curves */
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-l: 14px;
+  --radius-xl: 20px;
+  --speed-fast: 140ms;
+  --speed: 220ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* Viewport units, re-expressed so a zoomed workspace can divide them out. */
+  --vh: 1dvh;
+  --vw: 1vw;
+}

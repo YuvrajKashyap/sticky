@@ -1,14 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ActorContext, StickyScope } from "@sticky/contracts";
-import { destructiveConfirmationSchema, recurrenceEndTypeSchema, recurrenceFrequencySchema, recurrenceScheduleSchema, stickyColorSchema, updateWorkspacePreferencesSchema } from "@sticky/contracts";
+import { deleteTaskScopeSchema, destructiveConfirmationSchema, recurrenceEndTypeSchema, recurrenceFrequencySchema, recurrenceScheduleSchema, stickyColorSchema, timeZoneSchema, updateWorkspacePreferencesSchema } from "@sticky/contracts";
 import { requireDestructiveConfirmation, requireScope, StickyDomainError, zonedDateKeyAt } from "@sticky/domain";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
-import { start } from "workflow/api";
 import { z } from "zod";
 import { idempotent } from "./idempotency";
 import { authenticateRequest, getRuntime } from "./runtime";
 import { oauthChallenge } from "./oauth";
+import { startOutbox } from "./outbox";
 import {
   createGoogleCalendarEvent,
   createGoogleTask,
@@ -28,11 +28,10 @@ import { executeGoogleTaskTransfer, previewGoogleTaskTransfer } from "./services
 import { buildDailyAgendaMessage, loadDailyAgendaItems } from "./services/daily-agenda";
 import { dailyAgendaSettingsSchema, getDailyAgendaSettings, sendDailyAgendaTest, updateDailyAgendaSettings } from "./services/daily-agenda-settings";
 import {
-  reconcileTaskReminder,
   replaceTaskReminder,
   scheduleReminderWorkflow,
+  syncTaskReminder,
 } from "./services/reminder-policy";
-import { outboxWorkflow } from "./workflows/outbox";
 
 const actorStorage = new AsyncLocalStorage<ActorContext>();
 
@@ -151,9 +150,7 @@ async function mutationResult<T>(tool: string, input: unknown, operation: (curre
   console.info("Sticky MCP mutation started", { tool, actorId: current.actorId, requestId: current.requestId, ...recurrenceSummary });
   try {
     const execution = await idempotent(current, `mcp:${tool}`, input, () => operation(current));
-    if (!execution.replayed && process.env.WORKFLOW_ENABLED !== "false") {
-      await start(outboxWorkflow, [current.userId]);
-    }
+    if (!execution.replayed) await startOutbox(current.userId);
     console.info("Sticky MCP mutation completed", { tool, actorId: current.actorId, requestId: current.requestId, replayed: execution.replayed });
     return result(execution.value);
   } catch (error) {
@@ -188,7 +185,13 @@ async function externalMutationResult<T>(tool: string, input: unknown, operation
   }
 }
 
-function registerTools(server: McpServer, options: { includeDirectGoogle: boolean }) {
+function registerTools(server: McpServer, options: { includeDirectGoogle: boolean; scopes: ReadonlySet<StickyScope> }) {
+  // A connection only sees Google tools its owner turned on. Each handler checks again.
+  const google = {
+    read: options.scopes.has("google:read"),
+    write: options.scopes.has("google:write"),
+    destructive: options.scopes.has("google:destructive"),
+  };
   // Annotations describe effects; scopes and confirmation checks still enforce access.
   // Overwrites are destructive even when reversible. Task/calendar mutations retain
   // open-world hints for configured reminder delivery and optional provider outbox effects.
@@ -206,17 +209,17 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
     endType: recurrenceEndTypeSchema.default("never"),
     endDate: z.iso.date().nullable().default(null),
     occurrenceCount: z.int().positive().nullable().default(null),
-    timezone: z.string().min(1).max(100).default("America/Chicago"),
+    timezone: timeZoneSchema.default("America/Chicago"),
     paused: z.boolean().default(false),
   } as const;
   const destructive = z.object({ confirmed: z.literal(true), summary: z.string().min(5).max(240) });
   const googleCalendarEventInput = z.discriminatedUnion("allDay", [
-    z.object({ calendarId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: z.string().default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }) }),
-    z.object({ calendarId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: z.string().default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date() }),
+    z.object({ calendarId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: timeZoneSchema.default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }) }),
+    z.object({ calendarId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: timeZoneSchema.default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date() }),
   ]);
   const googleCalendarEventUpdateInput = z.discriminatedUnion("allDay", [
-    z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: z.string().default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }) }),
-    z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: z.string().default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date() }),
+    z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: timeZoneSchema.default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }) }),
+    z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), timezone: timeZoneSchema.default("America/Chicago"), attendeeEmails: z.array(z.email()).max(200).optional(), recurrence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date() }),
   ]);
 
   server.registerTool("list_lists", { description: "List the user's active or archived Sticky lists.", inputSchema: z.object({ includeArchived: z.boolean().default(false) }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
@@ -267,7 +270,7 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
     async () => { const current = actor(); requireScope(current, "tasks:read"); return result({ settings: await getDailyAgendaSettings(current.userId) }); });
 
   server.registerTool("get_daily_agenda_preview", {
-    description: "Return Sticky's canonical three-bucket daily agenda for today or a requested date. Always use this tool when the user asks for their daily brief, morning brief, agenda right now, or a preview of the scheduled agenda. Relay the returned message exactly instead of rebuilding it from raw tasks. Its exact order is: every active task and subtask due that day; every active task and subtask without a due date; then the top three dated tasks or subtasks strictly after that day.",
+    description: "Return Sticky's canonical daily agenda for today or a requested date. Always use this tool when the user asks for their daily brief, morning brief, agenda right now, or a preview of the scheduled agenda. Relay the returned message exactly instead of rebuilding it from raw tasks. Its exact order is: every active task and subtask due that day; everything overdue; every active task and subtask without a due date; then the top three dated tasks or subtasks strictly after that day.",
     inputSchema: z.object({ date: z.iso.date().optional() }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async ({ date }) => {
@@ -283,6 +286,8 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       counts: {
         dueTasks: items.dueTasks.length,
         dueSubtasks: items.dueSubtasks.length,
+        overdueTasks: items.overdueTasks.length,
+        overdueSubtasks: items.overdueSubtasks.length,
         upcomingItems: items.upcomingItems.length,
         undatedTasks: items.undatedTasks.length,
         undatedSubtasks: items.undatedSubtasks.length,
@@ -296,13 +301,13 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
   server.registerTool("list_calendars", { description: "List the user's Sticky calendars and identify the default calendar.", inputSchema: z.object({ includeArchived: z.boolean().default(false) }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
     async ({ includeArchived }) => { const current = actor(); requireScope(current, "calendar:read"); return result({ calendars: await getRuntime().repository.listCalendars(current, includeArchived) }); });
 
-  server.registerTool("list_calendar_events", { description: "List real Sticky calendar event occurrences that overlap a time range, including recurring meetings. These are time commitments, distinct from task due dates. Recurring results share their saved event id and have a unique occurrenceId. Use id with get_calendar_event to read the original series before updating it; updates and deletes affect the entire series.", inputSchema: z.object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
+  server.registerTool("list_calendar_events", { description: "List real Sticky calendar event occurrences that overlap a time range, including recurring meetings. These are time commitments, distinct from task due dates. Recurring results share their saved event id and have a unique occurrenceId. Use id with get_calendar_event to read the original series before updating it; updates and deletes affect the entire series.", inputSchema: z.object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), timezone: timeZoneSchema.optional().describe("The user's timezone, so all-day events match the days they mean.") }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
     async (range) => { const current = actor(); requireScope(current, "calendar:read"); return result({ events: await getRuntime().repository.listCalendarEvents(current, range) }); });
 
   server.registerTool("get_calendar_event", { description: "Get one Sticky calendar event by id, including its current record version.", inputSchema: z.object({ eventId: id }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
     async ({ eventId }) => { const current = actor(); requireScope(current, "calendar:read"); return result({ event: await getRuntime().repository.getCalendarEvent(current, eventId) }); });
 
-  server.registerTool("get_daily_plan", { description: "Read one day of Sticky due tasks and calendar events together before planning or changing the day.", inputSchema: z.object({ date: z.iso.date(), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en-US", { timeZone: value }); return true; } catch { return false; } }, "Use a valid IANA timezone.").default("America/Chicago") }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
+  server.registerTool("get_daily_plan", { description: "Read one day of Sticky due tasks and calendar events together before planning or changing the day.", inputSchema: z.object({ date: z.iso.date(), timezone: timeZoneSchema.default("America/Chicago") }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
     async ({ date, timezone }) => {
       const current = actor();
       requireScope(current, "tasks:read"); requireScope(current, "calendar:read");
@@ -310,67 +315,72 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       const to = zonedMidnight(nextDate(date), timezone);
       const [tasks, events] = await Promise.all([
         getRuntime().repository.listTasks(current),
-        getRuntime().repository.listCalendarEvents(current, { from, to }),
+        getRuntime().repository.listCalendarEvents(current, { from, to, timezone }),
       ]);
       return result({ date, timezone, tasks: tasks.filter((task) => task.dueDate === date), events });
     });
 
-  if (options.includeDirectGoogle) {
+  if (options.includeDirectGoogle && google.read) {
     server.registerTool("list_google_task_lists", { description: "List the user's live Google Tasks lists. Google data stays separate from Sticky and is never imported by this tool.", inputSchema: z.object({}), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true } },
-      async () => { const current = actor(); requireScope(current, "tasks:read"); return result({ lists: await listGoogleTaskLists(current), source: "google_tasks" }); });
+      async () => { const current = actor(); requireScope(current, "google:read"); return result({ lists: await listGoogleTaskLists(current), source: "google_tasks" }); });
 
     server.registerTool("list_google_tasks", { description: "List tasks directly from one Google Tasks list without copying them into Sticky.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), includeCompleted: z.boolean().default(false), includeHidden: z.boolean().default(false) }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true } },
-      async (input) => { const current = actor(); requireScope(current, "tasks:read"); return result({ tasks: await listGoogleTasks(current, input), source: "google_tasks" }); });
+      async (input) => { const current = actor(); requireScope(current, "google:read"); return result({ tasks: await listGoogleTasks(current, input), source: "google_tasks" }); });
 
     server.registerTool("list_google_calendars", { description: "List the user's live Google calendars without copying them into Sticky Calendar.", inputSchema: z.object({}), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true } },
-      async () => { const current = actor(); requireScope(current, "calendar:read"); return result({ calendars: await listGoogleCalendars(current), source: "google_calendar" }); });
+      async () => { const current = actor(); requireScope(current, "google:read"); return result({ calendars: await listGoogleCalendars(current), source: "google_calendar" }); });
 
     server.registerTool("list_google_calendar_events", { description: "List live Google Calendar events in a time range. This reads Google directly and does not create Sticky Calendar events.", inputSchema: z.object({ calendarId: z.string().min(1).max(1_000), from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), query: z.string().trim().max(500).optional() }), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true } },
-      async (input) => { const current = actor(); requireScope(current, "calendar:read"); return result({ events: await listGoogleCalendarEvents(current, input), source: "google_calendar" }); });
+      async (input) => { const current = actor(); requireScope(current, "google:read"); return result({ events: await listGoogleCalendarEvents(current, input), source: "google_calendar" }); });
   }
 
-  server.registerTool("preview_google_tasks_to_sticky", {
-    description: "Preview one specific Google Tasks list -> one Sticky list transfer. This reads both sides, copies nothing, and returns the exact confirmation needed for the separate copy or move tool. Never use it for routine Google work or automatic sync.",
-    inputSchema: z.object({
-      googleTaskList: z.string().trim().min(1).max(1_000).describe("Exact Google Tasks list name or id."),
-      stickyList: z.string().trim().min(1).max(80).describe("Exact Sticky list name or id."),
-      mode: z.enum(["copy", "move"]).default("copy"),
+  if (google.read) {
+    server.registerTool("preview_google_tasks_to_sticky", {
+      description: "Preview one specific Google Tasks list -> one Sticky list transfer. This reads both sides, copies nothing, and returns the exact confirmation needed for the separate copy or move tool. Never use it for routine Google work or automatic sync.",
+      inputSchema: z.object({
+        googleTaskList: z.string().trim().min(1).max(1_000).describe("Exact Google Tasks list name or id."),
+        stickyList: z.string().trim().min(1).max(80).describe("Exact Sticky list name or id."),
+        mode: z.enum(["copy", "move"]).default("copy"),
+        includeCompleted: z.boolean().default(false),
+        includeHidden: z.boolean().default(false),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    }, async (input) => {
+      const current = actor();
+      requireScope(current, "tasks:read"); requireScope(current, "google:read");
+      return result(await previewGoogleTaskTransfer(current, input));
+    });
+
+    const confirmedTransfer = z.object({
+      googleTaskListId: z.string().trim().min(1).max(1_000),
+      stickyListId: id,
       includeCompleted: z.boolean().default(false),
       includeHidden: z.boolean().default(false),
-    }),
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
-  }, async (input) => {
-    const current = actor();
-    requireScope(current, "tasks:read");
-    return result(await previewGoogleTaskTransfer(current, input));
-  });
+      expectedTaskCount: z.int().min(1).max(500),
+      sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      acknowledgedSeparateSystems: z.literal(true),
+      confirmedAfterPreview: z.literal(true),
+      confirmationPhrase: z.string().trim().min(10).max(240),
+    });
 
-  const confirmedTransfer = z.object({
-    googleTaskListId: z.string().trim().min(1).max(1_000),
-    stickyListId: id,
-    includeCompleted: z.boolean().default(false),
-    includeHidden: z.boolean().default(false),
-    expectedTaskCount: z.int().min(1).max(500),
-    sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-    acknowledgedSeparateSystems: z.literal(true),
-    confirmedAfterPreview: z.literal(true),
-    confirmationPhrase: z.string().trim().min(10).max(240),
-  });
+    server.registerTool("copy_google_tasks_to_sticky", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      description: "After preview_google_tasks_to_sticky and a new explicit user confirmation, copy that exact Google list snapshot into the chosen Sticky list once. Repeats are deduplicated. Google originals remain and no sync is enabled.",
+      inputSchema: confirmedTransfer,
+    }, async (input) => mutationResult("copy_google_tasks_to_sticky", input, async (current) => {
+      requireScope(current, "google:read");
+      return executeGoogleTaskTransfer(current, { ...input, mode: "copy" });
+    }));
 
-  server.registerTool("copy_google_tasks_to_sticky", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-    description: "After preview_google_tasks_to_sticky and a new explicit user confirmation, copy that exact Google list snapshot into the chosen Sticky list once. Repeats are deduplicated. Google originals remain and no sync is enabled.",
-    inputSchema: confirmedTransfer,
-  }, async (input) => mutationResult("copy_google_tasks_to_sticky", input, async (current) => executeGoogleTaskTransfer(current, { ...input, mode: "copy" })));
-
-  server.registerTool("move_google_tasks_to_sticky", {
-    description: "After preview_google_tasks_to_sticky and explicit user approval to delete the Google originals, copy and verify every task in Sticky first, then delete the originals from Google. No sync is enabled.",
-    inputSchema: confirmedTransfer.extend({ confirmedDeleteGoogleOriginals: z.literal(true) }),
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-  }, async (input) => {
-    const current = actor();
-    requireScope(current, "tasks:destructive");
-    return mutationResult("move_google_tasks_to_sticky", input, async () => executeGoogleTaskTransfer(current, { ...input, mode: "move" }));
-  });
+    if (google.destructive) server.registerTool("move_google_tasks_to_sticky", {
+      description: "After preview_google_tasks_to_sticky and explicit user approval to delete the Google originals, copy and verify every task in Sticky first, then delete the originals from Google. No sync is enabled.",
+      inputSchema: confirmedTransfer.extend({ confirmedDeleteGoogleOriginals: z.literal(true) }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    }, async (input) => {
+      const current = actor();
+      requireScope(current, "google:destructive");
+      return mutationResult("move_google_tasks_to_sticky", input, async () => executeGoogleTaskTransfer(current, { ...input, mode: "move" }));
+    });
+  }
 
   server.registerTool("create_list", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }, description: "Create a Sticky list.", inputSchema: z.object({ name: z.string().trim().min(1).max(80), color: stickyColorSchema.default("sun") }) },
     async (input) => mutationResult("create_list", input, async (current) => ({ list: await getRuntime().repository.createList(current, input) })));
@@ -437,11 +447,11 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       return {
         task: await getRuntime().repository.getTask(current, task.id),
         recurrence,
-        reminder: await reconcileTaskReminder(current, task.id),
+        reminder: await syncTaskReminder(current, task.id),
       };
     } catch (error) {
       try {
-        await getRuntime().repository.deleteTask(current, task.id);
+        await getRuntime().repository.deleteTask(current, task.id, "routine");
       } catch (cleanupError) {
         console.error("Sticky could not clean up a task after flat recurrence creation failed", {
           taskId: task.id,
@@ -461,11 +471,11 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
     return {
       recurrence,
       task: await getRuntime().repository.getTask(current, input.taskId),
-      reminder: await reconcileTaskReminder(current, input.taskId),
+      reminder: await syncTaskReminder(current, input.taskId),
     };
   }));
 
-  server.registerTool("create_task", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Create a Sticky task and either all of its Sticky subtasks or its recurrence in the same call. Parent and child due dates follow one rule: any undated subtask forces the parent to stay undated; when every subtask is dated, Sticky never invents a parent date, but an explicitly dated parent is kept on or after its latest subtask. For a repeating task, set recurrence and make startsOn the first due date; dueTime is the local occurrence time. Use daysOfWeek 0=Sunday through 6=Saturday. Never substitute a reminder for recurrence. Repeating tasks cannot have subtasks. When color is omitted, Sticky uses the target list's color. Any non-EOD due time automatically gets one Poke reminder 10 minutes before it unless schedule_reminder explicitly replaces that default.", inputSchema: z.object({ listId: id, title: z.string().trim().min(1).max(180), details: z.string().max(20_000).default(""), color: stickyColorSchema.optional(), dueDate: z.iso.date().nullable().default(null), dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().default(null), timezone: z.string().default("America/Chicago"), subtasks: z.array(z.object({ title: z.string().trim().min(1).max(160), dueDate: z.iso.date().nullable().default(null) })).max(100).default([]), recurrence: recurrenceScheduleSchema.nullable().default(null) }).superRefine((input, context) => {
+  server.registerTool("create_task", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Create a Sticky task and either all of its Sticky subtasks or its recurrence in the same call. Parent and child due dates follow one rule: any undated subtask forces the parent to stay undated; when every subtask is dated, Sticky never invents a parent date, but an explicitly dated parent is kept on or after its latest subtask. For a repeating task, set recurrence and make startsOn the first due date; dueTime is the local occurrence time. Use daysOfWeek 0=Sunday through 6=Saturday. Never substitute a reminder for recurrence. Repeating tasks cannot have subtasks. When color is omitted, Sticky uses the target list's color. A due time never creates a reminder: call schedule_reminder only when the user asks to be reminded.", inputSchema: z.object({ listId: id, title: z.string().trim().min(1).max(180), details: z.string().max(20_000).default(""), color: stickyColorSchema.optional(), dueDate: z.iso.date().nullable().default(null), dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().default(null), timezone: timeZoneSchema.default("America/Chicago"), subtasks: z.array(z.object({ title: z.string().trim().min(1).max(160), dueDate: z.iso.date().nullable().default(null) })).max(100).default([]), recurrence: recurrenceScheduleSchema.nullable().default(null) }).superRefine((input, context) => {
     if (input.recurrence && input.subtasks.length > 0) context.addIssue({ code: "custom", path: ["subtasks"], message: "A repeating Sticky task cannot have subtasks." });
   }) },
     async (input) => mutationResult("create_task", input, async (current) => {
@@ -478,11 +488,11 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       };
       if (input.subtasks.length) {
         const created = await getRuntime().repository.createTaskWithSubtasks(current, taskInput);
-        return { ...created, recurrence: null, reminder: await reconcileTaskReminder(current, created.task.id) };
+        return { ...created, recurrence: null, reminder: await syncTaskReminder(current, created.task.id) };
       }
       const task = await getRuntime().repository.createTask(current, taskInput);
       if (!input.recurrence) {
-        return { task, subtasks: [], recurrence: null, reminder: await reconcileTaskReminder(current, task.id) };
+        return { task, subtasks: [], recurrence: null, reminder: await syncTaskReminder(current, task.id) };
       }
       try {
         const recurrence = await getRuntime().repository.setTaskRecurrence(current, task.id, input.recurrence, input.dueTime);
@@ -490,11 +500,11 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
           task: await getRuntime().repository.getTask(current, task.id),
           subtasks: [],
           recurrence,
-          reminder: await reconcileTaskReminder(current, task.id),
+          reminder: await syncTaskReminder(current, task.id),
         };
       } catch (error) {
         try {
-          await getRuntime().repository.deleteTask(current, task.id);
+          await getRuntime().repository.deleteTask(current, task.id, "routine");
         } catch (cleanupError) {
           console.error("Sticky could not clean up a task after recurrence creation failed", {
             taskId: task.id,
@@ -511,83 +521,60 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       return {
         recurrence,
         task: await getRuntime().repository.getTask(current, taskId),
-        reminder: await reconcileTaskReminder(current, taskId),
+        reminder: await syncTaskReminder(current, taskId),
       };
     }));
 
-  server.registerTool("set_task_recurrence_paused", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Pause or resume a Sticky task's recurrence without deleting the task or its schedule.", inputSchema: z.object({ taskId: id, paused: z.boolean() }) },
+  server.registerTool("set_task_recurrence_paused", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Pause or resume a Sticky task's recurrence. While paused, no days are created and the current day is hidden; resuming brings back today when the schedule includes it.", inputSchema: z.object({ taskId: id, paused: z.boolean() }) },
     async (input) => mutationResult("set_task_recurrence_paused", input, async (current) => ({ recurrence: await getRuntime().repository.setTaskRecurrencePaused(current, input.taskId, input.paused) })));
 
-  server.registerTool("remove_task_recurrence", { description: "Stop a Sticky task from repeating by deleting only its recurrence rule. The current task remains. Use only when the user explicitly asks to stop or remove repetition.", inputSchema: z.object({ taskId: id }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+  server.registerTool("remove_task_recurrence", { description: "Stop a Sticky task from repeating. The current day stays as an ordinary task with its date, and past days stay as history. Use only when the user explicitly asks to stop or remove repetition.", inputSchema: z.object({ taskId: id }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
     async (input) => mutationResult("remove_task_recurrence", input, async (current) => { await getRuntime().repository.removeTaskRecurrence(current, input.taskId); return { removed: true, taskId: input.taskId }; }));
 
-  server.registerTool("advance_recurring_tasks", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Catch overdue recurring Sticky tasks up to their next valid occurrence on or after a target date. Omit taskIds to catch up every overdue recurrence; omit throughDate to use today in each rule's timezone. Returns exactly which tasks advanced and which were already current or ended.", inputSchema: z.object({ taskIds: z.array(id).max(500).optional(), throughDate: z.iso.date().optional() }) },
-    async (input) => mutationResult("advance_recurring_tasks", input, async (current) => {
-      const rules = await getRuntime().repository.listTaskRecurrenceRules(current);
-      const requested = input.taskIds ? new Set(input.taskIds) : null;
-      if (requested) {
-        const available = new Set(rules.map((rule) => rule.taskId));
-        const missing = [...requested].filter((taskId) => !available.has(taskId));
-        if (missing.length) throw new StickyDomainError("not_found", "One or more requested tasks do not have a recurrence rule.", 404, { taskIds: missing });
-      }
-      const results = [];
-      for (const rule of rules) {
-        if (requested && !requested.has(rule.taskId)) continue;
-        const throughDate = input.throughDate ?? zonedDateKeyAt(new Date(), rule.timezone);
-        const advanced = await getRuntime().repository.advanceRecurringTask(current, rule.taskId, throughDate);
-        if (advanced.advanced) await reconcileTaskReminder(current, rule.taskId);
-        results.push(advanced);
-      }
-      return {
-        advanced: results.filter((item) => item.advanced),
-        unchanged: results.filter((item) => !item.advanced).map((item) => ({ task: item.task, recurrence: item.recurrence })),
-      };
-    }));
-
-  if (options.includeDirectGoogle) {
+  if (options.includeDirectGoogle && google.write) {
     server.registerTool("create_google_task", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Create a task directly in Google Tasks. This never creates a Sticky task.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000), notes: z.string().max(20_000).default(""), dueDate: z.iso.date().nullable().default(null), parentId: z.string().min(1).max(1_000).optional(), previousId: z.string().min(1).max(1_000).optional() }) },
-      async (input) => externalMutationResult("create_google_task", input, async (current) => ({ task: await createGoogleTask(current, input), source: "google_tasks" }), "tasks:write"));
+      async (input) => externalMutationResult("create_google_task", input, async (current) => ({ task: await createGoogleTask(current, input), source: "google_tasks" }), "google:write"));
 
     server.registerTool("create_google_task_list", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Create a list directly in Google Tasks. This never creates a Sticky list.", inputSchema: z.object({ title: z.string().trim().min(1).max(1_000) }) },
-      async ({ title }) => externalMutationResult("create_google_task_list", { title }, async (current) => ({ list: await createGoogleTaskList(current, title), source: "google_tasks" }), "tasks:write"));
+      async ({ title }) => externalMutationResult("create_google_task_list", { title }, async (current) => ({ list: await createGoogleTaskList(current, title), source: "google_tasks" }), "google:write"));
 
     server.registerTool("update_google_task_list", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Rename a list directly in Google Tasks. This never changes a Sticky list.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000) }) },
-      async (input) => externalMutationResult("update_google_task_list", input, async (current) => ({ list: await updateGoogleTaskList(current, input.taskListId, input.title), source: "google_tasks" }), "tasks:write"));
+      async (input) => externalMutationResult("update_google_task_list", input, async (current) => ({ list: await updateGoogleTaskList(current, input.taskListId, input.title), source: "google_tasks" }), "google:write"));
 
     server.registerTool("update_google_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update or complete a task directly in Google Tasks. This never changes a Sticky task.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), taskId: z.string().min(1).max(1_000), title: z.string().trim().min(1).max(1_000).optional(), notes: z.string().max(20_000).optional(), dueDate: z.iso.date().nullable().optional(), completed: z.boolean().optional() }) },
-      async (input) => externalMutationResult("update_google_task", input, async (current) => ({ task: await updateGoogleTask(current, input), source: "google_tasks" }), "tasks:write"));
+      async (input) => externalMutationResult("update_google_task", input, async (current) => ({ task: await updateGoogleTask(current, input), source: "google_tasks" }), "google:write"));
 
     server.registerTool("complete_google_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Mark one live Google Task complete. This never changes or creates a Sticky task.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), taskId: z.string().min(1).max(1_000) }) },
-      async (input) => externalMutationResult("complete_google_task", input, async (current) => ({ task: await updateGoogleTask(current, { ...input, completed: true }), source: "google_tasks" }), "tasks:write"));
+      async (input) => externalMutationResult("complete_google_task", input, async (current) => ({ task: await updateGoogleTask(current, { ...input, completed: true }), source: "google_tasks" }), "google:write"));
 
     server.registerTool("restore_google_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Restore one completed Google Task to active. This never changes or creates a Sticky task.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), taskId: z.string().min(1).max(1_000) }) },
-      async (input) => externalMutationResult("restore_google_task", input, async (current) => ({ task: await updateGoogleTask(current, { ...input, completed: false }), source: "google_tasks" }), "tasks:write"));
+      async (input) => externalMutationResult("restore_google_task", input, async (current) => ({ task: await updateGoogleTask(current, { ...input, completed: false }), source: "google_tasks" }), "google:write"));
 
-    server.registerTool("delete_google_task", { description: "Permanently delete a Google task. Requires explicit confirmation and never touches Sticky.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), taskId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
-      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", input.taskId]); return externalMutationResult("delete_google_task", input, async () => deleteGoogleTask(current, input.taskListId, input.taskId), "tasks:write"); });
+    if (google.destructive) server.registerTool("delete_google_task", { description: "Permanently delete a Google task. Requires explicit confirmation and never touches Sticky.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), taskId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", input.taskId], "google:destructive"); return externalMutationResult("delete_google_task", input, async () => deleteGoogleTask(current, input.taskListId, input.taskId), "google:write"); });
 
-    server.registerTool("delete_google_task_list", { description: "Permanently delete a Google Tasks list and its tasks. Requires explicit confirmation and never touches Sticky.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
-      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", "list", input.taskListId]); return externalMutationResult("delete_google_task_list", input, async () => deleteGoogleTaskList(current, input.taskListId), "tasks:write"); });
+    if (google.destructive) server.registerTool("delete_google_task_list", { description: "Permanently delete a Google Tasks list and its tasks. Requires explicit confirmation and never touches Sticky.", inputSchema: z.object({ taskListId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", "list", input.taskListId], "google:destructive"); return externalMutationResult("delete_google_task_list", input, async () => deleteGoogleTaskList(current, input.taskListId), "google:write"); });
   }
 
   server.registerTool("create_calendar_event", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Create a timed or all-day event in Sticky Calendar.", inputSchema: z.discriminatedUnion("allDay", [
-    z.object({ calendarId: id.optional(), taskId: id.nullable().default(null), title: z.string().trim().min(1).max(240), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }), timezone: z.string().default("America/Chicago") }),
-    z.object({ calendarId: id.optional(), taskId: id.nullable().default(null), title: z.string().trim().min(1).max(240), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date(), timezone: z.string().default("America/Chicago") }),
+    z.object({ calendarId: id.optional(), taskId: id.nullable().default(null), title: z.string().trim().min(1).max(240), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), allDay: z.literal(false), startAt: z.iso.datetime({ offset: true }), endAt: z.iso.datetime({ offset: true }), timezone: timeZoneSchema.default("America/Chicago") }),
+    z.object({ calendarId: id.optional(), taskId: id.nullable().default(null), title: z.string().trim().min(1).max(240), details: z.string().max(20_000).default(""), location: z.string().max(500).default(""), allDay: z.literal(true), startDate: z.iso.date(), endDate: z.iso.date(), timezone: timeZoneSchema.default("America/Chicago") }),
   ]) },
     async (input) => mutationResult("create_calendar_event", input, async (current) => ({ event: await getRuntime().repository.createCalendarEvent(current, { ...input, recurrence: [], status: "confirmed", transparency: "opaque", color: null }) }), "calendar:write"));
 
-  if (options.includeDirectGoogle) {
+  if (options.includeDirectGoogle && google.write) {
     server.registerTool("create_google_calendar_event", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Create an event directly in Google Calendar. This never creates a Sticky Calendar event.", inputSchema: googleCalendarEventInput },
-      async (input) => externalMutationResult("create_google_calendar_event", input, async (current) => ({ event: await createGoogleCalendarEvent(current, input), source: "google_calendar" }), "calendar:write"));
+      async (input) => externalMutationResult("create_google_calendar_event", input, async (current) => ({ event: await createGoogleCalendarEvent(current, input), source: "google_calendar" }), "google:write"));
 
     server.registerTool("update_google_calendar_event", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update an event directly in Google Calendar. Supply its current schedule; Sticky Calendar remains unchanged.", inputSchema: googleCalendarEventUpdateInput },
-      async (input) => externalMutationResult("update_google_calendar_event", input, async (current) => ({ event: await updateGoogleCalendarEvent(current, input), source: "google_calendar" }), "calendar:write"));
+      async (input) => externalMutationResult("update_google_calendar_event", input, async (current) => ({ event: await updateGoogleCalendarEvent(current, input), source: "google_calendar" }), "google:write"));
 
-    server.registerTool("delete_google_calendar_event", { description: "Permanently delete a Google Calendar event. Requires explicit confirmation and never touches Sticky Calendar.", inputSchema: z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
-      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", input.eventId], "calendar:destructive"); return externalMutationResult("delete_google_calendar_event", input, async () => deleteGoogleCalendarEvent(current, input.calendarId, input.eventId), "calendar:write"); });
+    if (google.destructive) server.registerTool("delete_google_calendar_event", { description: "Permanently delete a Google Calendar event. Requires explicit confirmation and never touches Sticky Calendar.", inputSchema: z.object({ calendarId: z.string().min(1).max(1_000), eventId: z.string().min(1).max(1_000), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+      async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", "Google", input.eventId], "google:destructive"); return externalMutationResult("delete_google_calendar_event", input, async () => deleteGoogleCalendarEvent(current, input.calendarId, input.eventId), "google:write"); });
   }
 
-  server.registerTool("update_calendar_event", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update any editable field on a Sticky calendar event. The record version is optional; when omitted, Sticky safely reads the current version.", inputSchema: z.object({ eventId: id, version: version.optional(), calendarId: id.optional(), taskId: id.nullable().optional(), title: z.string().trim().min(1).max(240).optional(), details: z.string().max(20_000).optional(), location: z.string().max(500).optional(), allDay: z.boolean().optional(), startAt: z.iso.datetime({ offset: true }).nullable().optional(), endAt: z.iso.datetime({ offset: true }).nullable().optional(), startDate: z.iso.date().nullable().optional(), endDate: z.iso.date().nullable().optional(), timezone: z.string().optional(), recurrence: z.array(z.string().trim().min(1).max(500)).max(20).optional(), status: z.enum(["confirmed", "tentative", "cancelled"]).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), color: stickyColorSchema.nullable().optional() }) },
+  server.registerTool("update_calendar_event", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update any editable field on a Sticky calendar event. The record version is optional; when omitted, Sticky safely reads the current version.", inputSchema: z.object({ eventId: id, version: version.optional(), calendarId: id.optional(), taskId: id.nullable().optional(), title: z.string().trim().min(1).max(240).optional(), details: z.string().max(20_000).optional(), location: z.string().max(500).optional(), allDay: z.boolean().optional(), startAt: z.iso.datetime({ offset: true }).nullable().optional(), endAt: z.iso.datetime({ offset: true }).nullable().optional(), startDate: z.iso.date().nullable().optional(), endDate: z.iso.date().nullable().optional(), timezone: timeZoneSchema.optional(), recurrence: z.array(z.string().trim().min(1).max(500)).max(20).optional(), status: z.enum(["confirmed", "tentative", "cancelled"]).optional(), transparency: z.enum(["opaque", "transparent"]).optional(), color: stickyColorSchema.nullable().optional() }) },
     async (input) => mutationResult("update_calendar_event", input, async (current) => {
       const existing = await getRuntime().repository.getCalendarEvent(current, input.eventId);
       const { eventId, ...patch } = input;
@@ -597,12 +584,12 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
   server.registerTool("time_block_task", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Reserve time on Sticky Calendar for an existing task and link the event back to that task.", inputSchema: z.object({ taskId: id, startAt: z.iso.datetime({ offset: true }), durationMinutes: z.int().min(5).max(1_440).default(30), calendarId: id.optional(), location: z.string().max(500).default("") }) },
     async ({ taskId, ...input }) => mutationResult("time_block_task", { taskId, ...input }, async (current) => ({ event: await getRuntime().repository.timeBlockTask(current, taskId, input) }), "calendar:write"));
 
-  server.registerTool("update_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update a Sticky task's title, details, color, due date, due time, or timezone. A parent can be dated only when every subtask is dated, and its date cannot precede its latest subtask; clearing a parent date is always allowed. The record version is optional; when omitted, Sticky safely reads the current version. Apply changes to the same task sequentially, awaiting each result and using its returned version; never edit details and complete the same task in parallel.", inputSchema: z.object({ taskId: id, version: version.optional(), title: z.string().trim().min(1).max(180).optional(), details: z.string().max(20_000).optional(), color: stickyColorSchema.optional(), dueDate: z.iso.date().nullable().optional(), dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().optional(), timezone: z.string().optional() }) },
+  server.registerTool("update_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Update a Sticky task's title, details, color, due date, due time, or timezone. A parent can be dated only when every subtask is dated, and its date cannot precede its latest subtask; clearing a parent date is always allowed. The record version is optional; when omitted, Sticky safely reads the current version. Apply changes to the same task sequentially, awaiting each result and using its returned version; never edit details and complete the same task in parallel.", inputSchema: z.object({ taskId: id, version: version.optional(), title: z.string().trim().min(1).max(180).optional(), details: z.string().max(20_000).optional(), color: stickyColorSchema.optional(), dueDate: z.iso.date().nullable().optional(), dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().optional(), timezone: timeZoneSchema.optional() }) },
     async (input) => mutationResult("update_task", input, async (current) => {
       const existing = await getRuntime().repository.getTask(current, input.taskId);
       const { taskId, ...patch } = input;
       const task = await getRuntime().repository.updateTask(current, taskId, { ...patch, version: input.version ?? existing.version });
-      return { task, reminder: await reconcileTaskReminder(current, taskId) };
+      return { task, reminder: await syncTaskReminder(current, taskId) };
     }));
 
   server.registerTool("move_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Move an active or completed task to another Sticky list. The record version is optional.", inputSchema: z.object({ taskId: id, targetListId: id, version: version.optional() }) },
@@ -624,7 +611,7 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
   server.registerTool("duplicate_task", { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, description: "Duplicate a Sticky task into the same list. The copy keeps details, color, dates, times, and either its subtasks or its recurrence; copied subtasks are reset to active. A custom title is optional.", inputSchema: z.object({ taskId: id, title: z.string().trim().min(1).max(180).optional() }) },
     async (input) => mutationResult("duplicate_task", input, async (current) => {
       const duplicated = await getRuntime().repository.duplicateTask(current, input.taskId, input.title);
-      return { ...duplicated, reminder: await reconcileTaskReminder(current, duplicated.task.id) };
+      return { ...duplicated, reminder: await syncTaskReminder(current, duplicated.task.id) };
     }));
 
   server.registerTool("list_routines", { description: "List routine templates, including retired routines and the reliable history tracking boundary.", inputSchema: z.object({}), annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
@@ -636,31 +623,25 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       requireScope(current, "tasks:write");
       const currentVersion = input.version ?? (await getRuntime().repository.getTask(current, input.taskId)).version;
       const task = await getRuntime().repository.setOccurrenceStatus(current, input.taskId, input.scheduledDate, input.status, currentVersion);
-      return { task, reminder: await reconcileTaskReminder(current, task.id) };
+      return { task, reminder: await syncTaskReminder(current, task.id) };
     }));
 
   server.registerTool("complete_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Mark a Sticky task complete. For a routine, taskId identifies exactly one dated occurrence. This never advances or completes another day; scheduled occurrences are generated independently. The record version is optional; when omitted, Sticky safely uses the current version. Apply changes to the same task sequentially, awaiting each result and using its returned version; never edit details and complete the same task in parallel.", inputSchema: z.object({ taskId: id, version: version.optional() }) },
     async (input) => mutationResult("complete_task", input, async (current) => {
       const currentVersion = input.version ?? (await getRuntime().repository.getTask(current, input.taskId)).version;
       const completed = await getRuntime().repository.completeTaskWithRecurrence(current, input.taskId, currentVersion);
-      const reminder = await reconcileTaskReminder(current, completed.task.id);
+      const reminder = await syncTaskReminder(current, completed.task.id);
       const nextReminder = completed.nextTask
-        ? await reconcileTaskReminder(current, completed.nextTask.id)
+        ? await syncTaskReminder(current, completed.nextTask.id)
         : null;
       return { ...completed, reminder, nextReminder };
-    }));
-
-  server.registerTool("undo_recurring_completion", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Undo the most recent recurring-task completion using the completed task id and the generated next-task id returned by complete_task. Only the completed occurrence is restored. The generatedTaskId is accepted for compatibility and is never modified.", inputSchema: z.object({ completedTaskId: id, generatedTaskId: id }) },
-    async (input) => mutationResult("undo_recurring_completion", input, async (current) => {
-      const restored = await getRuntime().repository.undoRecurringCompletion(current, input.completedTaskId, input.generatedTaskId);
-      return { ...restored, reminder: await reconcileTaskReminder(current, input.completedTaskId) };
     }));
 
   server.registerTool("restore_task", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Restore a completed Sticky task. The record version is optional; when omitted, Sticky safely uses the current version.", inputSchema: z.object({ taskId: id, version: version.optional() }) },
     async (input) => mutationResult("restore_task", input, async (current) => {
       const currentVersion = input.version ?? (await getRuntime().repository.getTask(current, input.taskId)).version;
       const task = await getRuntime().repository.setTaskCompleted(current, input.taskId, false, currentVersion);
-      return { task, reminder: await reconcileTaskReminder(current, input.taskId) };
+      return { task, reminder: await syncTaskReminder(current, input.taskId) };
     }));
 
   server.registerTool("add_subtask", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Create a real subtask under an existing non-recurring Sticky task. Use this whenever the user says add/create a subtask; never claim the integration cannot create subtasks and never redirect this request to Google Tasks. An undated subtask clears the parent due date. A dated subtask never invents a parent date; if the parent is already dated, Sticky extends it when needed.", inputSchema: z.object({ taskId: id, title: z.string().trim().min(1).max(160), dueDate: z.iso.date().nullable().default(null) }) },
@@ -725,7 +706,7 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
         const reminder = (await getRuntime().repository.listReminders(current))
           .find((item) => item.id === input.reminderId);
         await getRuntime().repository.deleteReminder(current, input.reminderId);
-        const fallback = reminder ? await reconcileTaskReminder(current, reminder.taskId) : null;
+        const fallback = reminder ? await syncTaskReminder(current, reminder.taskId) : null;
         return { deleted: true, reminderId: input.reminderId, fallback };
       });
     });
@@ -733,10 +714,10 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
   server.registerTool("update_workspace_preferences", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }, description: "Change persisted Sticky workspace preferences: completed-pile state, density, light/dark theme, pad/wood board style, automatic or manual interface sizing, task filter, or custom/due-date sorting. This changes the app's saved workspace presentation, not task data.", inputSchema: updateWorkspacePreferencesSchema },
     async (input) => mutationResult("update_workspace_preferences", input, async (current) => ({ preferences: await getRuntime().repository.updateWorkspacePreferences(current, input) })));
 
-  server.registerTool("update_daily_agenda_settings", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Save the recurring daily Sticky agenda schedule. Always use this once when the user tells Poke what time the three-bucket daily or morning brief should arrive. Pass enabled=true, the requested 24-hour local time, and the IANA timezone. Sticky then sends it automatically every day; do not create a separate reminder or try to invoke this settings tool each day.", inputSchema: dailyAgendaSettingsSchema },
+  server.registerTool("update_daily_agenda_settings", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Save the recurring daily Sticky agenda schedule. Always use this once when the user tells Poke what time the daily or morning brief should arrive. Pass enabled=true, the requested 24-hour local time, and the IANA timezone. Sticky then sends it automatically every day; do not create a separate reminder or try to invoke this settings tool each day.", inputSchema: dailyAgendaSettingsSchema },
     async (input) => mutationResult("update_daily_agenda_settings", input, async (current) => ({ settings: await updateDailyAgendaSettings(current.userId, input) })));
 
-  server.registerTool("send_daily_agenda_test", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Send the user's canonical three-bucket Sticky daily agenda through the configured Poke delivery now as a test. This does not change the saved daily time. The response reports delivery or the exact configuration reason it could not send.", inputSchema: z.object({}) },
+  server.registerTool("send_daily_agenda_test", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, description: "Send the user's canonical Sticky daily agenda through the configured Poke delivery now as a test. This does not change the saved daily time. The response reports delivery or the exact configuration reason it could not send.", inputSchema: z.object({}) },
     async (input) => mutationResult("send_daily_agenda_test", input, async (current) => ({ delivery: await sendDailyAgendaTest(current) })));
 
   server.registerTool("archive_list", { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }, description: "Archive a list so it leaves the main board without deleting its tasks. The record version is optional.", inputSchema: z.object({ listId: id, version: version.optional() }) },
@@ -745,8 +726,8 @@ function registerTools(server: McpServer, options: { includeDirectGoogle: boolea
       return { list: await getRuntime().repository.updateList(current, input.listId, { version: input.version ?? existing.version, archived: true }) };
     }));
 
-  server.registerTool("delete_task", { description: "Permanently delete a task. Requires explicit confirmation.", inputSchema: z.object({ taskId: id, confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
-    async (input) => { const current = actor(); destructiveConfirmationSchema.parse(input.confirmation); requireDestructiveConfirmation(current, input.confirmation, ["delete", input.taskId]); return mutationResult("delete_task", input, async () => { await getRuntime().repository.deleteTask(current, input.taskId); return { deleted: true, taskId: input.taskId }; }); });
+  server.registerTool("delete_task", { description: "Permanently delete a task. For a repeating task, scope=occurrence (the default) removes only this dated day and the routine continues; scope=routine stops it for good, removes today's and later days, and keeps past days as history. Use scope=routine only when the user asks to delete or stop the whole repeating task; if unclear, ask. Scope is ignored for a task that does not repeat. Requires explicit confirmation.", inputSchema: z.object({ taskId: id, scope: deleteTaskScopeSchema.default("occurrence"), confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+    async (input) => { const current = actor(); destructiveConfirmationSchema.parse(input.confirmation); requireDestructiveConfirmation(current, input.confirmation, ["delete", input.taskId]); return mutationResult("delete_task", input, async () => ({ deleted: true, taskId: input.taskId, ...await getRuntime().repository.deleteTask(current, input.taskId, input.scope) })); });
 
   server.registerTool("delete_subtask", { description: "Permanently delete one Sticky subtask without deleting its parent task. Read list_subtasks first and require the user's explicit deletion request. This never deletes a Google Task.", inputSchema: z.object({ subtaskId: id, confirmation: destructive }), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
     async (input) => { const current = actor(); requireDestructiveConfirmation(current, input.confirmation, ["delete", input.subtaskId]); return mutationResult("delete_subtask", input, async () => { await getRuntime().repository.deleteSubtask(current, input.subtaskId); return { deleted: true, subtaskId: input.subtaskId }; }); });
@@ -792,15 +773,20 @@ export function createMcpApp() {
   app.get("/", (c) => c.body(null, 405, { Allow: "POST" }));
   app.all("/", async (c) => {
     const isPoke = actor().actorId.startsWith("poke:");
+    const scopes = actor().scopes;
+    // Describe only what this connection can do.
+    const googleGuidance = !scopes.has("google:read")
+      ? isPoke ? "" : " This connection has no Google access. If the user asks for Google data, tell them to reconnect Sticky and turn on Google during approval. "
+      : ` ${isPoke ? "" : "Live Google tools are named after Google and act only on Google; use Sticky tools for Sticky data. "}A one-time transfer from Google Tasks to Sticky must start with preview_google_tasks_to_sticky and must receive a new explicit user confirmation before the matching copy or move tool. Moving also requires explicit approval to delete Google originals after Sticky verifies every copy. `;
     const server = new McpServer(
-      { name: isPoke ? "Sticky Focused Workspace" : "Sticky", version: "1.9.0" },
+      { name: isPoke ? "Sticky Focused Workspace" : "Sticky", version: "2.0.0" },
       {
         instructions: "Run multiple changes to the same task sequentially: await each result and use its returned version for the next change. For example, finish an authorized details edit before completing that task; never run those two writes in parallel. After a version conflict, reread the task before deciding whether to retry. Independent tasks may be processed in parallel when their changes do not share ordering or parent state. Only add reconciliation notes when requested or authorized; a completion does not require an extra note. Preserve existing details when adding an authorized note. After an ambiguous cancellation, read the task before retrying; do not assume the write failed or bypass client approval. " + (isPoke
-          ? "Sticky is the user's canonical focused task and planning system. All meaningful server-backed actions available in the Sticky app are exposed here. Before claiming an action is unsupported, inspect the available tools; for compound requests, call get_workspace_snapshot, complete every requested part in order, and report each result. Use this server only for Sticky tasks, Sticky subtasks, recurring tasks, Sticky Calendar, reminders, daily-agenda settings, workspace preferences, and the guarded one-time Google Tasks-to-Sticky transfer tools. You can create, rename, recolor, show, hide, move, reorder, archive, restore, and explicitly delete Sticky lists. You can create, edit, recolor, move, reorder, duplicate, complete, restore, and explicitly delete Sticky tasks. Recurring Sticky tasks are first-class and fully supported. Whenever the user says recurring, repeats, daily, weekly, monthly, yearly, every day, every week, or names a weekday cadence, you MUST use create_recurring_task instead of create_task. When the task already exists and should repeat, you MUST use make_task_recurring. Never create a one-time substitute for a requested recurrence. You can list, change, pause, resume, catch up, undo the latest recurring completion, and remove recurrence. Weekly days use 0=Sunday through 6=Saturday, startsOn is the first due date, dueTime is the local occurrence time, and dueTime=23:59 means end of day. The default timezone is America/Chicago. Recurrence and reminders are different: never replace a requested recurring task with a reminder or claim recurrence is unsupported. Completing a recurring task creates its next occurrence automatically. Repeating tasks cannot contain subtasks. When one request names a new non-recurring task and its subtasks, pass the subtasks directly to create_task so the whole hierarchy is created; never create only the parent, claim subtasks are unavailable, or redirect Sticky subtasks to Google Tasks. Sticky subtasks are first-class: you can list, inspect, add, rename, independently date, complete, restore, reorder, and delete them. Parent dates are optional. If any subtask is undated, the parent must also be undated. If every subtask is dated, Sticky still never invents a parent date; when the parent is explicitly dated, it must be on or after the latest subtask. A title such as 'Google test' inside a Sticky list is still Sticky data and does not make the list a Google Tasks list. Use Poke's own Google integration for routine Google Tasks and Google Calendar reads or changes. Google and Sticky are separate systems: never sync, mirror, or import them automatically. A transfer must start with preview_google_tasks_to_sticky and must receive a new explicit user confirmation before the matching copy or move tool. Moving also requires explicit approval to delete Google originals after Sticky verifies every copy. Tasks and calendar events are distinct: due dates are deadlines while events reserve time. Read the relevant Sticky record before changing it. When the user explicitly asks to delete a named Sticky item in the current message, that request can supply the confirmation summary required by the matching destructive tool; never infer destructive approval. Credential, OAuth, bulk-import override, browser-permission, sign-out, and device-local navigation controls remain human-only."
-          : "Sticky is the user's canonical focused task and planning system. This server exposes first-class Sticky tasks, subtasks, recurring tasks, calendar events, separate live Google tools, and a guarded one-time Google Tasks-to-Sticky transfer. Recurrence is separate from reminders: use create_recurring_task for every new repeating task and make_task_recurring when an existing task should repeat. Use startsOn as the first due date, daysOfWeek 0=Sunday through 6=Saturday, and dueTime=23:59 for end of day. Completing a recurring task creates its next occurrence. Repeating tasks cannot have subtasks. Never sync, import, mirror, or copy between Sticky and Google automatically. A transfer must start with preview_google_tasks_to_sticky and receive a new explicit user confirmation before the matching copy or move tool. Use Sticky tools for Sticky data and google-prefixed tools for Google data. Tasks and calendar events are distinct: due dates are deadlines while events reserve time. Read the relevant source before changing it and request explicit confirmation before destructive actions."),
+          ? "Sticky is the user's canonical focused task and planning system. All meaningful server-backed actions available in the Sticky app are exposed here. Before claiming an action is unsupported, inspect the available tools; for compound requests, call get_workspace_snapshot, complete every requested part in order, and report each result. Use this server only for Sticky tasks, Sticky subtasks, recurring tasks, Sticky Calendar, reminders, daily-agenda settings, and workspace preferences. You can create, rename, recolor, show, hide, move, reorder, archive, restore, and explicitly delete Sticky lists. You can create, edit, recolor, move, reorder, duplicate, complete, restore, and explicitly delete Sticky tasks. Recurring Sticky tasks are first-class and fully supported. Whenever the user says recurring, repeats, daily, weekly, monthly, yearly, every day, every week, or names a weekday cadence, you MUST use create_recurring_task instead of create_task. When the task already exists and should repeat, you MUST use make_task_recurring. Never create a one-time substitute for a requested recurrence. You can list, change, pause, resume, and remove recurrence. Restore a mistakenly completed day with restore_task. Weekly days use 0=Sunday through 6=Saturday, startsOn is the first due date, dueTime is the local occurrence time, and dueTime=23:59 means end of day. The default timezone is America/Chicago. Reminders are never automatic: schedule one only when the user asks. Recurrence and reminders are different: never replace a requested recurring task with a reminder or claim recurrence is unsupported. Completing a recurring task finishes only that dated day; Sticky creates each scheduled day itself, whether or not earlier days were completed. Repeating tasks cannot contain subtasks. When one request names a new non-recurring task and its subtasks, pass the subtasks directly to create_task so the whole hierarchy is created; never create only the parent, claim subtasks are unavailable, or redirect Sticky subtasks to Google Tasks. Sticky subtasks are first-class: you can list, inspect, add, rename, independently date, complete, restore, reorder, and delete them. Parent dates are optional. If any subtask is undated, the parent must also be undated. If every subtask is dated, Sticky still never invents a parent date; when the parent is explicitly dated, it must be on or after the latest subtask. A title such as 'Google test' inside a Sticky list is still Sticky data and does not make the list a Google Tasks list. Use Poke's own Google integration for routine Google Tasks and Google Calendar reads or changes. Google and Sticky are separate systems: never sync, mirror, or import them automatically." + googleGuidance + " Tasks and calendar events are distinct: due dates are deadlines while events reserve time. Read the relevant Sticky record before changing it. When the user explicitly asks to delete a named Sticky item in the current message, that request can supply the confirmation summary required by the matching destructive tool; never infer destructive approval. Credential, OAuth, bulk-import override, browser-permission, sign-out, and device-local navigation controls remain human-only."
+          : "Sticky is the user's canonical focused task and planning system. This server exposes first-class Sticky tasks, subtasks, recurring tasks, and calendar events. Recurrence is separate from reminders: use create_recurring_task for every new repeating task and make_task_recurring when an existing task should repeat. Use startsOn as the first due date, daysOfWeek 0=Sunday through 6=Saturday, and dueTime=23:59 for end of day. Completing a recurring task finishes only that dated day; Sticky creates each scheduled day itself, whether or not earlier days were completed. Reminders are never automatic. Repeating tasks cannot have subtasks. Never sync, import, mirror, or copy between Sticky and Google automatically." + googleGuidance + " Tasks and calendar events are distinct: due dates are deadlines while events reserve time. Read the relevant source before changing it and request explicit confirmation before destructive actions."),
       },
     );
-    registerTools(server, { includeDirectGoogle: !isPoke });
+    registerTools(server, { includeDirectGoogle: !isPoke, scopes });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

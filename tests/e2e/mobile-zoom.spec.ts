@@ -21,12 +21,12 @@ test("landscape defaults to a compact layout with the full month visible", async
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.locator(".sticky-app")).toHaveClass(/phone-landscape/);
   await expect.poll(async () => (await page.locator(".board-column").first().boundingBox())!.width).toBeLessThan(250);
-  await page.screenshot({ path: ".tmp-compact-board.png" });
+  await page.screenshot({ path: "test-results/compact-board.png" });
   await page.getByRole("button", { name: "Show calendar view" }).click();
   await expect(page.locator(".calendar-cell").last()).toBeInViewport({ ratio: 0.99 });
   expect((await page.locator(".calendar-cell").last().boundingBox())!.y + (await page.locator(".calendar-cell").last().boundingBox())!.height).toBeLessThan(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: ".tmp-compact-landscape.png" });
+  await page.screenshot({ path: "test-results/compact-landscape.png" });
 });
 
 test("two-finger pinching reflows the workspace in both directions", async ({ page, context, browserName }) => {

@@ -27,10 +27,10 @@ no production account or private task data.
 - **Plan the work:** All, Today, Scheduled, Overdue, Repeating, and Subtasks
   views plus month, week, and day calendars.
 - **Handle recurring work:** daily, weekly, monthly, and yearly rules with
-  pause, end-date, occurrence-count, and catch-up behavior.
+  pause, end-date, occurrence-count, and a history of missed days.
 - **Move quickly:** keyboard shortcuts, a command center, workspace search,
   smart date parsing, duplication, undo, and a data-driven command deck.
-- **Stay connected:** automatic Poke reminders, Realtime invalidation, a scoped
+- **Stay connected:** Poke reminders you choose per task, a daily agenda, Realtime invalidation, a scoped
   API, and an MCP surface for agent access.
 - **Install it:** PWA metadata, shortcuts, service-worker support, generated
   social cards, and desktop/mobile layouts.
@@ -51,8 +51,8 @@ product rather than a collection of demos:
 - Integration credentials are server-only, encrypted at rest, revocable, and
   never exposed through client bundles or public configuration.
 
-Google Tasks sync is intentionally deferred. Sticky remains the canonical task
-system and does not depend on a third-party task provider to operate.
+Google Tasks and Google Calendar stay separate from Sticky. Connecting Google
+gives live access only; nothing is copied without an explicit request.
 
 ## Architecture
 
@@ -123,7 +123,7 @@ npm run verify
 
 The release gate runs monorepo typechecks, ESLint, Vitest, client/server secret
 boundary checks, migration/RLS checks, a production build, a moderate dependency
-audit, and 84 Playwright desktop/mobile cases. Playwright starts an isolated
+audit, and the Playwright desktop/mobile cases. Playwright starts an isolated
 demo server at `http://localhost:3199`; reusing an existing server is opt-in so
 tests cannot attach to an authenticated development session.
 

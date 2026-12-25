@@ -1,0 +1,207 @@
+/* ----------------------------------------------------------------------
+   9 · Completed pile
+   ---------------------------------------------------------------------- */
+
+.completed-pile {
+  display: flex;
+  flex-direction: column;
+  min-height: 44px;
+  margin: 0 12px 12px;
+  border-radius: 13px;
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.completed-toggle {
+  display: flex;
+  flex-shrink: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  border-radius: 13px;
+  transition: color var(--speed-fast) var(--ease-out), background var(--speed-fast) var(--ease-out);
+}
+
+.completed-toggle:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+
+.completed-chevron {
+  display: inline-flex;
+  color: var(--ink-faint);
+}
+
+.completed-toggle span:not(.completed-chevron):not(.completed-count) {
+  flex: 1;
+  text-align: left;
+}
+
+/* Secondary controls stay clearly readable on the night glass */
+.board-add-task,
+.completed-toggle,
+.clear-completed,
+.deferred-task-loader {
+  color: #cbdcf5;
+}
+
+.completed-count {
+  font-size: 0.75rem;
+  font-weight: 900;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+}
+
+.completed-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(calc(46 * var(--vh)), 380px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  padding: 0 8px;
+}
+
+.completed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 9px;
+}
+
+.completed-row:hover {
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+}
+
+.completed-row:hover .icon-chip.subtle {
+  opacity: 1;
+}
+
+.completed-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--success);
+  background: var(--success-soft);
+  transition: transform var(--speed-fast) var(--ease-out), background var(--speed-fast) var(--ease-out),
+    color var(--speed-fast) var(--ease-out);
+}
+
+.completed-check:hover {
+  transform: scale(1.12) rotate(-16deg);
+  background: var(--success);
+  color: #fff;
+}
+
+.completed-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.completed-title:hover {
+  color: var(--ink);
+}
+
+.clear-completed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 6px 4px 10px;
+  padding: 8px;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  border: 1.5px dashed var(--line-strong);
+  transition: color var(--speed-fast) var(--ease-out), border-color var(--speed-fast) var(--ease-out),
+    background var(--speed-fast) var(--ease-out);
+}
+
+.clear-completed:hover {
+  color: var(--danger-ink);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* Repeating tasks on hold: same pile, waiting rather than done */
+.paused-pile {
+  margin-bottom: 8px;
+}
+
+.paused-pile .completed-count {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.paused-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.paused-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.paused-title small {
+  display: block;
+  font-size: 0.71rem;
+  color: var(--ink-faint);
+}
+
+.paused-resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  transition: background var(--speed-fast) var(--ease-out);
+}
+
+.paused-resume:hover {
+  background: var(--accent-soft-2);
+}

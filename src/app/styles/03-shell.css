@@ -1,0 +1,173 @@
+/* ----------------------------------------------------------------------
+   3 · App shell
+   ---------------------------------------------------------------------- */
+
+.sticky-app {
+  /* Workspace content scales together; the navigation/settings toolbar below
+     counter-scales to stay fixed. Compensated viewport units keep full-height
+     content surfaces fitted to the screen. */
+  --workspace-scale: 1;
+  --vh: calc(1dvh / var(--workspace-scale));
+  --vw: calc(1vw / var(--workspace-scale));
+  --workspace-rail-width: 264px;
+  --workspace-rail-collapsed-width: 68px;
+  --workspace-details-width: 356px;
+  --workspace-column-width: 316px;
+  /* Room for the fixed toolbar, in the same screen pixels it is drawn in. */
+  --toolbar-clearance: calc(84px / var(--workspace-scale));
+  zoom: var(--workspace-scale);
+  color: var(--ink);
+  font-size: 16px;
+  display: grid;
+  grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr) 0;
+  height: calc(100 * var(--vh));
+  overflow: hidden;
+  background: var(--canvas);
+  position: relative;
+  isolation: isolate;
+  transition: grid-template-columns 0.36s var(--ease-out);
+}
+
+/* Both side panels are guests, not furniture: the details column only exists
+   while something is open, and the rail can collapse to a slim dot strip. */
+@media (min-width: 1281px) {
+  .sticky-app.details-open {
+    grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr) var(--workspace-details-width);
+  }
+
+  .sticky-app.rail-collapsed.details-open {
+    grid-template-columns: var(--workspace-rail-collapsed-width) minmax(0, 1fr) var(--workspace-details-width);
+  }
+}
+
+@media (min-width: 861px) {
+  .sticky-app.rail-collapsed {
+    grid-template-columns: var(--workspace-rail-collapsed-width) minmax(0, 1fr) 0;
+  }
+
+  .rail-collapsed .list-rail {
+    padding: 18px 10px 14px;
+    align-items: center;
+  }
+
+  .rail-collapsed .brand-block {
+    flex-direction: column;
+    gap: 8px;
+    padding: 0;
+  }
+
+  .rail-collapsed .brand-block h1,
+  .rail-collapsed .brand-symbol,
+  .rail-collapsed .rail-section-heading,
+  .rail-collapsed .archived-list-stack,
+  .rail-collapsed .rail-add-list-button,
+  .rail-collapsed .new-list-button span,
+  .rail-collapsed .rail-primary-nav button span,
+  .rail-collapsed .rail-count,
+  .rail-collapsed .list-board-toggle,
+  .rail-collapsed .list-tab .drag-handle,
+  .rail-collapsed .list-tab-name,
+  .rail-collapsed .list-tab-counts,
+  .rail-collapsed .list-tab-actions {
+    display: none;
+  }
+
+  .rail-collapsed .new-list-button,
+  .rail-collapsed .rail-primary-nav button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .rail-collapsed .list-stack {
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .rail-collapsed .list-tab-wrap,
+  .rail-collapsed .list-tab-row {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .rail-collapsed .list-tab {
+    flex: none;
+    width: 40px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .rail-collapsed .list-tab-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 5px;
+  }
+}
+
+/* Starfield — two drifting point layers over the void */
+.sticky-app::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    radial-gradient(circle, rgba(214, 233, 255, 0.4) 0.7px, transparent 1.4px),
+    radial-gradient(circle, rgba(160, 200, 255, 0.28) 0.6px, transparent 1.2px);
+  background-size: 210px 210px, 340px 340px;
+  background-position: 0 0, 70px 120px;
+  pointer-events: none;
+}
+
+/* Aurora — slow ribbons of cyan, violet, and teal light */
+.sticky-app::after {
+  content: "";
+  position: fixed;
+  inset: -20%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 34% at 18% 8%, rgba(var(--accent-rgb), 0.16) 0%, transparent 68%),
+    radial-gradient(46% 40% at 86% 16%, rgba(122, 100, 255, 0.17) 0%, transparent 70%),
+    radial-gradient(50% 42% at 58% 96%, rgba(40, 200, 170, 0.12) 0%, transparent 70%),
+    radial-gradient(38% 30% at 42% 48%, rgba(64, 120, 255, 0.08) 0%, transparent 72%);
+  animation: aurora-drift 46s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-drift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, 2.4%, 0) scale(1.06);
+  }
+  100% {
+    transform: translate3d(-1.4%, 1%, 0) scale(1.02);
+  }
+}
+
+/* Page-load orchestration */
+@keyframes rail-in {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fade-down {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+

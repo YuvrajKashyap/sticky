@@ -18,6 +18,8 @@ function cappedDatabase(failLaterPage = false) {
     global: { fetch: async (input) => {
       const url = new URL(String(input));
       const table = url.pathname.split("/").at(-1)!;
+      if (table === "reconcile_routine_occurrences") return Response.json(0);
+      if (table === "tasks") expect(url.searchParams.get("or")).toBe("(routine_id.is.null,occurrence_status.eq.pending)");
       expect(url.searchParams.get("user_id")).toBe("eq.owner");
       expect(url.searchParams.get(table === "lists" ? "archived_at" : "is_completed"))
         .toBe(table === "lists" ? "is.null" : "eq.false");

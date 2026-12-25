@@ -31,10 +31,6 @@ export async function createTestOwner() {
   return {
     userId, email, client, session: signedIn.data.session, listId: lists.data[0].id as string,
     cleanup: async () => {
-      // Delete business rows while the owner still exists so delete-outbox
-      // triggers can retain their owner foreign key during fixture cleanup.
-      const listsRemoved = await admin.from("lists").delete().eq("user_id", userId);
-      if (listsRemoved.error) throw listsRemoved.error;
       const result = await admin.auth.admin.deleteUser(userId);
       if (result.error) throw result.error;
       const removed = await admin.from("allowed_emails").delete().eq("email", email);

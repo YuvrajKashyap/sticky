@@ -61,8 +61,11 @@ describe("recurring calendar reads", () => {
   });
   it("handles monthly all-day repeats and exclusive end dates", async () => {
     const repo = repository([{ ...base, all_day: true, start_at: null, end_at: null, start_date: "2026-08-01", end_date: "2026-08-03", recurrence: ["RRULE:FREQ=MONTHLY;COUNT=3"] }]);
-    expect((await repo.listCalendarEvents(actor, range("2026-09-02", "2026-09-03"))).map((e) => [e.startDate, e.endDate])).toEqual([["2026-09-01", "2026-09-03"]]);
-    expect(await repo.listCalendarEvents(actor, range("2026-09-03", "2026-09-04"))).toEqual([]);
+    expect((await repo.listCalendarEvents(actor, { ...range("2026-09-02", "2026-09-03"), timezone: "UTC" })).map((e) => [e.startDate, e.endDate])).toEqual([["2026-09-01", "2026-09-03"]]);
+    expect(await repo.listCalendarEvents(actor, { ...range("2026-09-03", "2026-09-04"), timezone: "UTC" })).toEqual([]);
+    // Without a timezone the event's own days count: midnight UTC is still September 2 in Chicago.
+    expect(await repo.listCalendarEvents(actor, range("2026-09-03", "2026-09-04"))).toHaveLength(1);
+    expect(await repo.listCalendarEvents(actor, { from: "2026-09-03T05:00:00Z", to: "2026-09-04T05:00:00Z" })).toEqual([]);
   });
   it("keeps one-off events, paginates, and excludes cancelled and other owners", async () => {
     const rows = [0, 1, 2, 3].map((i) => ({ ...base, id: `one-${i}`, recurrence: [] }));

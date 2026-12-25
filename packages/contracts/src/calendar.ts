@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idSchema, versionSchema } from "./api";
 import { stickyColorSchema } from "./lists";
+import { timeZoneSchema } from "./timezone";
 
 export const calendarDtoSchema = z.object({
   id: idSchema,
@@ -23,7 +24,7 @@ const eventBaseSchema = z.object({
   title: z.string().trim().min(1).max(240),
   details: z.string().max(20_000).default(""),
   location: z.string().max(500).default(""),
-  timezone: z.string().min(1).max(100).default("America/Chicago"),
+  timezone: timeZoneSchema.default("America/Chicago"),
   recurrence: z.array(z.string().trim().min(1).max(500)).max(20).default([]),
   status: z.enum(["confirmed", "tentative", "cancelled"]).default("confirmed"),
   transparency: z.enum(["opaque", "transparent"]).default("opaque"),
@@ -60,7 +61,7 @@ export const updateCalendarEventSchema = z.object({
   endAt: z.iso.datetime({ offset: true }).nullable().optional(),
   startDate: z.iso.date().nullable().optional(),
   endDate: z.iso.date().nullable().optional(),
-  timezone: z.string().min(1).max(100).optional(),
+  timezone: timeZoneSchema.optional(),
   recurrence: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
   status: z.enum(["confirmed", "tentative", "cancelled"]).optional(),
   transparency: z.enum(["opaque", "transparent"]).optional(),
@@ -100,6 +101,8 @@ export const calendarEventDtoSchema = z.object({
 export const calendarRangeSchema = z.object({
   from: z.iso.datetime({ offset: true }),
   to: z.iso.datetime({ offset: true }),
+  // Which calendar days the range covers for all-day events. Defaults to each event's own timezone.
+  timezone: timeZoneSchema.optional(),
 }).refine(({ from, to }) => new Date(to) > new Date(from), {
   message: "Calendar range must end after it starts.",
   path: ["to"],

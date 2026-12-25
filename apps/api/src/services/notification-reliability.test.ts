@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRuntime } from "../runtime";
-import { deliverReminder } from "./notifications";
+import { deliverReminder, sendPokeMessage } from "./notifications";
 import { deliverDailyAgenda } from "./daily-agenda";
 
 vi.mock("../runtime", () => ({ getRuntime: vi.fn() }));
@@ -24,11 +24,26 @@ describe("notification failure recovery", () => {
     await expect(deliverReminder("reminder-1", "2026-11-06T12:00:00Z")).rejects.toEqual(error);
   });
 
+  it.each([
+    ["a member", { role: "member", is_active: true }],
+    ["a deactivated owner", { role: "owner", is_active: false }],
+    ["an unknown account", null],
+  ])("never sends %s's data through the owner's Poke key", async (_label, user) => {
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: user, error: null }) };
+    vi.mocked(getRuntime).mockReturnValue({ db: { from: () => query } } as never);
+    vi.stubEnv("POKE_API_KEY", "local-test-key");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(sendPokeMessage("private", "user-2")).rejects.toThrow("Only the Sticky owner's account");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("keeps a delivered agenda receipt when updating schedule metadata fails, preventing a duplicate retry", async () => {
     let delivery: Record<string, unknown> | null = null;
     let sends = 0;
     const metadataError = { code: "08006", message: "Connection lost updating preferences" };
     const db = {
+      rpc: async () => ({ data: 0, error: null }),
       from(table: string) {
         let action = "select";
         let payload: Record<string, unknown> = {};
@@ -46,6 +61,7 @@ describe("notification failure recovery", () => {
               ? { data: null, error: metadataError }
               : { data: { daily_agenda_enabled: true, daily_agenda_schedule_version: 2 }, error: null };
           }
+          if (table === "users") return { data: { role: "owner", is_active: true }, error: null };
           if (table === "api_credentials") return { data: { provider_user_id: "poke-test" }, error: null };
           if (["lists", "tasks", "subtasks"].includes(table)) return { data: [], error: null };
           throw new Error(`Unexpected table: ${table}`);
@@ -55,6 +71,7 @@ describe("notification failure recovery", () => {
           eq: () => query,
           is: () => query,
           not: () => query,
+          or: () => query,
           order: () => query,
           limit: () => query,
           range: () => query,

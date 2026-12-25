@@ -2,8 +2,8 @@
 
 ## Runtime Boundaries
 
-Sticky is canonical. Google Tasks remains a deferred compatibility layer and
-does not own Sticky-only reminder times, recurrence, colors, or metadata.
+Sticky is canonical. Google Tasks and Google Calendar are separate live sources:
+connecting them never imports, copies, or mirrors anything into Sticky.
 
 - Web requests authenticate with the Supabase session cookie or bearer token.
 - Agent requests authenticate with a revocable, hashed Sticky API credential.
@@ -43,16 +43,39 @@ does not expose or deliver web-push reminders.
 Core Sticky can run with the base production environment. Provider connections
 remain visibly disconnected until their credentials are supplied:
 
-- Google Tasks: intentionally deferred for the current release.
+- Google Tasks and Calendar: live access through Google OAuth. An agent also
+  needs the separate Google permissions described below.
 - Poke task access: a one-time Sticky key connected to
   `https://sticky.yuvrajkashyap.com/api/mcp`. The first authenticated request
   binds that key to the `X-Poke-User-Id` supplied by Poke.
 - Poke reminder delivery: `POKE_API_KEY` from Poke Kitchen.
 
-Every active task with a real due time gets one automatic Poke reminder ten
-minutes before it. `23:59` is treated as end of day and does not create an
-automatic reminder. An explicit relative or absolute reminder replaces that
-default instead of stacking another notification.
+Reminders are never automatic. A task has none until someone chooses one, and
+choosing Off removes them all. A reminder more than 48 hours late is marked
+failed instead of being sent.
+
+The daily agenda is one message a day with Today and Overdue sections, at the
+time and timezone set in Connections.
+
+Poke reminders and agendas use one global key, so they are delivered only for the
+account whose `sticky.users.role` is `owner`.
+
+## Agent Permissions
+
+Sticky and Google permissions are separate. `tasks:*` and `calendar:*` cover
+Sticky only. Google needs `google:read`, `google:write`, or `google:destructive`.
+Google starts off on the consent screen and when a new key is created, and only a
+signed-in person can connect or disconnect Google.
+
+The MCP tools `undo_recurring_completion` and `advance_recurring_tasks` no longer
+exist. Use `set_occurrence_status` to correct one day. `delete_task` takes
+`scope`: `occurrence` (the default) removes one day and `routine` ends the repeat.
+
+## Cleanup
+
+Undo records, finished request records, and other expired housekeeping rows are
+removed after 60 days. Tasks, lists, events, and routine history are never
+removed by cleanup.
 
 Disconnecting an integration stops synchronization or delivery and never
 deletes canonical Sticky data.

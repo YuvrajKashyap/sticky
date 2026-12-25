@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { addDays, format } from "date-fns";
+import { isActiveOccurrence } from "@sticky/domain";
 import { relativeDueDateLabel } from "@/lib/sticky/due-date-label";
+import { todayProgress } from "@/lib/sticky/today-progress";
 import type {
   StickyColor,
   StickyList,
@@ -23,6 +25,8 @@ import type {
 } from "@/types/sticky";
 import { captureTimeLabel } from "./CaptureScheduler";
 import { AnimatedNumber, springs } from "./motion";
+import { useDialogFocus } from "./useDialogFocus";
+import { useTodayKey } from "./useTodayKey";
 
 type StickyOverviewProps = {
   lists: StickyList[];
@@ -196,17 +200,8 @@ export function StickyOverview({
   const [hoveredListId, setHoveredListId] = useState<string | null>(null);
   const [coreHovered, setCoreHovered] = useState(false);
 
-  useEffect(() => {
-    closeButtonRef.current?.focus();
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const todayKey = useTodayKey();
+  useDialogFocus(overlayRef, true, onClose, closeButtonRef);
 
   useEffect(() => {
     return () => {
@@ -215,12 +210,12 @@ export function StickyOverview({
   }, []);
 
   const deck = useMemo(() => {
-    const todayKey = format(new Date(), "yyyy-MM-dd");
     const listIds = new Set(lists.map((list) => list.id));
     const listById = new Map(lists.map((list) => [list.id, list]));
     const scopedTasks = tasks.filter((task) => listIds.has(task.listId));
-    const activeTasks = scopedTasks.filter((task) => !task.isCompleted);
-    const completedCount = scopedTasks.length - activeTasks.length;
+    // A repeat's missed day is history, not something still owed today.
+    const activeTasks = scopedTasks.filter((task) => isActiveOccurrence(task));
+    const completedCount = scopedTasks.filter((task) => task.isCompleted).length;
     const scopedTaskIds = new Set(scopedTasks.map((task) => task.id));
 
     const openSubtasksByTask = new Map<string, number>();
@@ -264,7 +259,7 @@ export function StickyOverview({
         openSubtasks: openSubtasksByTask.get(task.id) ?? 0,
       }));
 
-    const startOfToday = new Date();
+    const startOfToday = new Date(`${todayKey}T12:00:00`);
     const horizon: HorizonDay[] = Array.from({ length: HORIZON_DAYS }, (_, offset) => {
       const day = addDays(startOfToday, offset);
       const key = format(day, "yyyy-MM-dd");
@@ -280,14 +275,10 @@ export function StickyOverview({
     const horizonTotal = horizon.reduce((sum, day) => sum + day.count, 0);
 
     return {
-      todayKey,
       segments,
       activeCount: activeTasks.length,
       completedCount,
-      totalCount: scopedTasks.length,
-      completionRate: scopedTasks.length
-        ? Math.round((completedCount / scopedTasks.length) * 100)
-        : 0,
+      today: todayProgress(scopedTasks, todayKey),
       dueTodayCount,
       overdueCount,
       recurringCount,
@@ -297,7 +288,7 @@ export function StickyOverview({
       horizonPeak,
       horizonTotal,
     };
-  }, [lists, recurrenceByTask, subtasks, tasks]);
+  }, [lists, recurrenceByTask, subtasks, tasks, todayKey]);
 
   const hoveredSegment = hoveredListId
     ? deck.segments.find((segment) => segment.listId === hoveredListId) ?? null
@@ -415,6 +406,7 @@ export function StickyOverview({
       ref={overlayRef}
       className="deck-overlay"
       role="dialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-label="Command deck overview"
       initial={instant ? false : { opacity: 0 }}
@@ -644,7 +636,7 @@ export function StickyOverview({
                 transform={`rotate(-90 ${REACTOR_CENTER} ${REACTOR_CENTER})`}
                 initial={{ strokeDashoffset: completionCircumference }}
                 animate={{
-                  strokeDashoffset: completionCircumference * (1 - deck.completionRate / 100),
+                  strokeDashoffset: completionCircumference * (1 - deck.today.rate / 100),
                 }}
                 transition={
                   reduceMotion
@@ -714,11 +706,17 @@ export function StickyOverview({
                     transition={reduceMotion ? { duration: 0 } : springs.snappy}
                   >
                     <span className="deck-core-value">
-                      <AnimatedNumber value={deck.completionRate} />
-                      <i>%</i>
+                      {deck.today.total ? (
+                        <>
+                          <AnimatedNumber value={deck.today.rate} />
+                          <i>%</i>
+                        </>
+                      ) : (
+                        <span aria-hidden="true">–</span>
+                      )}
                     </span>
                     <span className="deck-core-caption">
-                      {deck.completedCount} of {deck.totalCount} complete
+                      {deck.today.total ? `${deck.today.done} of ${deck.today.total} done today` : "Nothing due today"}
                     </span>
                   </motion.div>
                 )}
@@ -765,7 +763,7 @@ export function StickyOverview({
                         {item.isOverdue ? <strong>Overdue</strong> : null}
                         {item.dueLabel ? <span>{item.dueLabel}</span> : null}
                         <span>{item.listName}</span>
-                        {item.openSubtasks ? <span>{item.openSubtasks} subtasks</span> : null}
+                        {item.openSubtasks ? <span>{item.openSubtasks} {item.openSubtasks === 1 ? "subtask" : "subtasks"}</span> : null}
                         {item.isRecurring ? <span>Repeats</span> : null}
                       </span>
                     </span>

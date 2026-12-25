@@ -9,26 +9,9 @@ const severityRank = {
 };
 
 const minimumSeverity = "moderate";
-const allowedAdvisories = new Map([
-  [
-    "1240992",
-    {
-      id: "GHSA-vfj7-8cjw-p6xm",
-      reason:
-        "braces 3.0.3 has no patched release. It is used only by Next.js ESLint's fast-glob/micromatch chain with trusted repository glob patterns, never user input or application runtime. Recheck for an upstream fix before expiry.",
-      reviewBy: "2026-10-29",
-    },
-  ],
-  [
-    "1124334",
-    {
-      id: "GHSA-mh99-v99m-4gvg",
-      reason:
-        "Latest supported ESLint, Next.js lint plugins, and Workflow CLI releases still depend on older minimatch lines. Forcing brace-expansion 5 breaks their CommonJS API at runtime. These packages only receive trusted repository glob patterns in Sticky.",
-      reviewBy: "2026-09-30",
-    },
-  ],
-]);
+// Keyed by npm advisory source. Each entry needs an id, a reason and a reviewBy
+// date, after which it blocks again: ["123", { id, reason, reviewBy }].
+const allowedAdvisories = new Map([]);
 
 const npmCli = process.env.npm_execpath;
 if (!npmCli) {

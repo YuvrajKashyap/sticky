@@ -4,7 +4,7 @@ import { POKE_MANUAL_CAPABILITIES } from "./poke-capabilities";
 import { hashCredential, setRuntimeForTests } from "./runtime";
 import { pushOutboxEvent } from "./services/google";
 
-function setAgentCredentialRuntime(provider: "codex" | "littlebird" | "poke" | "chatgpt_oauth" = "littlebird") {
+function setAgentCredentialRuntime(provider: "codex" | "littlebird" | "poke" | "chatgpt_oauth" = "littlebird", google = ["google:read", "google:write", "google:destructive"]) {
   const credentialId = "4d1cc3fa-546d-4618-8c6f-2191f29e0fc9";
   const secret = "test-secret";
   const pokeUserId = "de01e3f2-ce70-4377-ab25-7c6a6e91e83a";
@@ -14,7 +14,7 @@ function setAgentCredentialRuntime(provider: "codex" | "littlebird" | "poke" | "
     provider,
     provider_user_id: provider === "poke" ? pokeUserId : null,
     token_hash: hashCredential(secret),
-    scopes: ["tasks:read", "tasks:write", "tasks:destructive", "calendar:read", "calendar:write", "calendar:destructive"],
+    scopes: ["tasks:read", "tasks:write", "tasks:destructive", "calendar:read", "calendar:write", "calendar:destructive", ...google],
     expires_at: null,
   };
   const query = {
@@ -63,6 +63,50 @@ describe("Sticky MCP source isolation", () => {
     expect(initialized.result.instructions).toContain("same task sequentially");
     expect(initialized.result.instructions).toContain("returned version");
     expect(initialized.result.instructions).toContain("Independent tasks");
+  });
+
+  async function describeServer(provider: "codex" | "poke", google?: string[]) {
+    const { credentialId, secret, pokeUserId } = setAgentCredentialRuntime(provider, google);
+    const request = async (method: string, params: object) => (await createMcpApp().request("http://localhost/", {
+      method: "POST",
+      headers: { Authorization: `Bearer stk_${credentialId}_${secret}`, Accept: "application/json, text/event-stream", "Content-Type": "application/json", Host: "localhost", ...(provider === "poke" ? { "X-Poke-User-Id": pokeUserId } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    })).json();
+    const listed = await request("tools/list", {});
+    const initialized = await request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    return {
+      tools: new Map<string, { description: string }>(listed.result.tools.map((tool: { name: string }) => [tool.name, tool])),
+      instructions: initialized.result.instructions as string,
+      request,
+    };
+  }
+
+  it("shows Google tools only at the level the owner turned on", async () => {
+    const googleTools = async (scopes: string[]) => [...(await describeServer("codex", scopes)).tools.keys()].filter((name) => name.includes("google"));
+    expect(await googleTools([])).toEqual([]);
+    expect((await googleTools(["google:read"])).sort()).toEqual([
+      "copy_google_tasks_to_sticky", "list_google_calendar_events", "list_google_calendars", "list_google_task_lists", "list_google_tasks", "preview_google_tasks_to_sticky",
+    ]);
+    const writable = await googleTools(["google:read", "google:write"]);
+    expect(writable).toContain("create_google_task");
+    expect(writable.filter((name) => name.startsWith("delete_") || name.startsWith("move_"))).toEqual([]);
+    expect((await describeServer("codex", [])).instructions).toContain("no Google access");
+    expect([...(await describeServer("poke", [])).tools.keys()].some((name) => name.includes("google"))).toBe(false);
+  });
+
+  it.each(["codex", "poke"] as const)("tells %s the truth about reminders, repeating tasks, and deletion", async (provider) => {
+    const { tools, instructions, request } = await describeServer(provider);
+    expect(tools.has("undo_recurring_completion")).toBe(false);
+    expect(tools.has("advance_recurring_tasks")).toBe(false);
+    const everything = `${instructions} ${[...tools.values()].map((tool) => tool.description).join(" ")}`;
+    expect(everything).not.toMatch(/automatically gets one Poke reminder|creates? its next occurrence|catch up|three-bucket/i);
+    expect(instructions).toContain("finishes only that dated day");
+    expect(instructions).toContain("Reminders are never automatic");
+    expect(tools.get("create_task")?.description).toContain("A due time never creates a reminder");
+    expect(tools.get("delete_task")?.description).toContain("scope=occurrence (the default) removes only this dated day");
+    expect(tools.get("delete_task")?.description).toContain("scope=routine stops it for good");
+    const invalid = await request("tools/call", { name: "create_task", arguments: { listId: "d55e5980-ceb7-4bdf-ac92-1a9a873875a7", title: "Bad zone", timezone: "Mars/Olympus" } });
+    expect(JSON.stringify(invalid)).toContain("valid IANA timezone");
   });
 
   it("advertises OAuth discovery when no credential is supplied", async () => {

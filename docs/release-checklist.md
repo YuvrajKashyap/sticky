@@ -18,7 +18,7 @@ Use this before calling a Sticky release ready.
 - GitHub Actions `Production Smoke` passes for the hosted release URL after the
   repo is connected to GitHub, or the local `npm run test:production-smoke`
   result is used until CI is connected.
-- Local app opens at `http://localhost:3100` during Playwright verification.
+- Local app opens at `http://localhost:3199` during Playwright verification.
 - No browser console errors appear on the primary app route.
 
 ## Product Acceptance
@@ -55,7 +55,7 @@ Use this before calling a Sticky release ready.
 - Reload after changing the task view filter and task sort mode, and confirm the
   workspace remembers both preferences.
 - Open the command center and confirm it can jump to lists/tasks, trigger
-  workspace actions such as capture/search/density/color mode, and act on the
+  workspace actions such as capture and search, and act on the
   selected sticky with complete, restore, duplicate, or delete.
 - Reload and confirm persisted state.
 - Verify desktop and mobile layouts.

@@ -4,6 +4,16 @@ import { CHATGPT_CLIENT, trustedOAuthClient, logOAuthCandidate } from "./oauth-c
 export { CHATGPT_CLIENT, CHATGPT_REDIRECT } from "./oauth-clients";
 
 export const OAUTH_SCOPES = ["tasks:read", "tasks:write", "tasks:destructive", "calendar:read", "calendar:write", "calendar:destructive"] as const;
+/** Never implied: the person turns these on themselves on the consent page. */
+export const GOOGLE_SCOPES = ["google:read", "google:write", "google:destructive"] as const;
+export const REQUESTABLE_SCOPES: readonly string[] = [...OAUTH_SCOPES, ...GOOGLE_SCOPES];
+
+/** Sticky scopes the client asked for, plus only the Google access the person chose. */
+export function grantedScopes(requested: readonly string[], google: ReadonlyArray<typeof GOOGLE_SCOPES[number]>) {
+  const highest = Math.max(-1, ...google.map((scope) => GOOGLE_SCOPES.indexOf(scope)));
+  // Changing or deleting is useless without the levels below it.
+  return [...requested.filter((scope) => (OAUTH_SCOPES as readonly string[]).includes(scope)), ...GOOGLE_SCOPES.slice(0, highest + 1)];
+}
 export const oauthIssuer = () => "https://sticky.yuvrajkashyap.com";
 export const oauthResource = () => `${oauthIssuer()}/api/mcp`;
 export const oauthChallenge = () => `Bearer resource_metadata="${oauthIssuer()}/.well-known/oauth-protected-resource", scope="${OAUTH_SCOPES.join(" ")}"`;
@@ -41,7 +51,7 @@ export async function validateAuthorization(params: URLSearchParams) {
     throw new Error("Client or callback is not trusted.");
   }
   const scopes = [...new Set(request.scope.split(/\s+/))];
-  if (scopes.some(scope => !(OAUTH_SCOPES as readonly string[]).includes(scope))) throw new Error("Unsupported permission requested.");
+  if (scopes.some(scope => !REQUESTABLE_SCOPES.includes(scope))) throw new Error("Unsupported permission requested.");
   // A fixed HTTPS client URL avoids SSRF and arbitrary client/callback registration.
   if (request.client_id !== CHATGPT_CLIENT) return { ...request, scopes, clientName: request.client_id.startsWith("mcp1.") ? new URL(request.redirect_uri).origin : trusted.name };
   const response = await fetch(CHATGPT_CLIENT, { redirect: "error", signal: AbortSignal.timeout(8000) });

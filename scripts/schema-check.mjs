@@ -4,33 +4,46 @@ import path from "node:path";
 const root = process.cwd();
 const migrationsDir = path.join(root, "supabase", "migrations");
 
-const expectedTables = [
-  "allowed_emails",
-  "users",
-  "user_state",
-  "user_preferences",
-  "lists",
-  "tasks",
-  "subtasks",
-  "task_recurrence_rules",
-  "task_activity",
-  "routine_templates",
-  "routine_schedule_versions",
-];
+// Every Sticky table and how it is protected. "server" tables have no policy
+// and no browser grant: only the service role can touch them.
+const expectedTables = {
+  allowed_emails: "server",
+  api_credentials: "owner",
+  calendar_events: "owner",
+  calendars: "owner",
+  deleted_snapshots: "server",
+  idempotency_records: "server",
+  integration_accounts: "owner",
+  integration_calendar_links: "owner",
+  integration_calendar_sync_state: "owner",
+  integration_event_links: "owner",
+  integration_list_links: "owner",
+  integration_sync_state: "owner",
+  integration_task_links: "owner",
+  lists: "owner",
+  notification_deliveries: "owner",
+  oauth_codes: "server",
+  oauth_grants: "server",
+  oauth_refresh_tokens: "server",
+  outbox_events: "server",
+  push_subscriptions: "owner",
+  routine_schedule_versions: "owner",
+  routine_templates: "owner",
+  subtasks: "owner",
+  task_activity: "owner",
+  task_recurrence_rules: "owner",
+  task_reminders: "owner",
+  tasks: "owner",
+  user_preferences: "owner",
+  user_state: "owner",
+  users: "owner",
+};
 
+// Browsers write through the web command route, so only these stay callable.
 const authenticatedRpcAllowlist = new Set([
-  "advance_recurring_task",
   "bootstrap_current_user",
-  "clear_completed_tasks",
-  "complete_task_with_recurrence",
   "is_active_user",
   "reconcile_my_routines",
-  "move_task",
-  "reorder_lists",
-  "reorder_subtasks",
-  "reorder_tasks",
-  "set_task_completed",
-  "undo_recurring_completion",
 ]);
 
 const requiredHardeningMigration =
@@ -49,223 +62,213 @@ function fail(message) {
   console.log(`FAIL ${message}`);
 }
 
-function stripLineComments(sql) {
-  return sql
-    .split("\n")
-    .map((line) => line.replace(/--.*$/, ""))
-    .join("\n");
-}
-
+/** Split on top-level semicolons, leaving quoted text and $$ bodies whole and dropping comments. */
 function splitStatements(sql) {
-  return stripLineComments(sql)
-    .split(";")
-    .map((statement) => statement.trim())
-    .filter(Boolean);
-}
-
-function rolesFromClause(value) {
-  return value
-    .split(",")
-    .map((role) => role.trim().replace(/"/g, "").toLowerCase())
-    .filter(Boolean);
-}
-
-function noteCreateFunction(statement, grantsByFunction) {
-  const match = statement.match(/\bcreate\s+or\s+replace\s+function\s+sticky\.([a-z_][a-z0-9_]*)\s*\(/i);
-
-  if (!match) {
-    return null;
-  }
-
-  const functionName = match[1].toLowerCase();
-
-  // Treat every replacement as newly public until a later migration explicitly
-  // revokes it. Postgres preserves privileges on replace, but this stricter
-  // model keeps future migration authors honest.
-  grantsByFunction.set(functionName, new Set(["public"]));
-
-  return functionName;
-}
-
-function applyGrantStatement(statement, grantsByFunction) {
-  const allRevoke = statement.match(
-    /\brevoke\s+execute\s+on\s+all\s+functions\s+in\s+schema\s+sticky\s+from\s+(.+)$/i,
-  );
-
-  if (allRevoke) {
-    const roles = rolesFromClause(allRevoke[1]);
-    for (const grants of grantsByFunction.values()) {
-      roles.forEach((role) => grants.delete(role));
+  const statements = [];
+  let current = "";
+  let index = 0;
+  while (index < sql.length) {
+    const rest = sql.slice(index);
+    if (rest.startsWith("--")) {
+      const end = sql.indexOf("\n", index);
+      index = end === -1 ? sql.length : end;
+      continue;
     }
-    return;
-  }
-
-  const allGrant = statement.match(
-    /\bgrant\s+execute\s+on\s+all\s+functions\s+in\s+schema\s+sticky\s+to\s+(.+)$/i,
-  );
-
-  if (allGrant) {
-    const roles = rolesFromClause(allGrant[1]);
-    for (const grants of grantsByFunction.values()) {
-      roles.forEach((role) => grants.add(role));
+    if (rest.startsWith("/*")) {
+      const end = sql.indexOf("*/", index + 2);
+      index = end === -1 ? sql.length : end + 2;
+      continue;
     }
-    return;
+    const quote = rest.match(/^\$(?:[a-z_][a-z0-9_]*)?\$/i)?.[0] ?? (/^['"]/.test(rest) ? rest[0] : null);
+    if (quote) {
+      const end = sql.indexOf(quote, index + quote.length);
+      const next = end === -1 ? sql.length : end + quote.length;
+      current += sql.slice(index, next);
+      index = next;
+      continue;
+    }
+    if (sql[index] === ";") {
+      if (current.trim()) statements.push(current.trim());
+      current = "";
+    } else {
+      current += sql[index];
+    }
+    index += 1;
   }
-
-  const functionRevoke = statement.match(
-    /\brevoke\s+execute\s+on\s+function\s+sticky\.([a-z_][a-z0-9_]*)\s*\([^)]*\)\s+from\s+(.+)$/i,
-  );
-
-  if (functionRevoke) {
-    const functionName = functionRevoke[1].toLowerCase();
-    const grants = grantsByFunction.get(functionName) ?? new Set();
-    rolesFromClause(functionRevoke[2]).forEach((role) => grants.delete(role));
-    grantsByFunction.set(functionName, grants);
-    return;
-  }
-
-  const functionGrant = statement.match(
-    /\bgrant\s+execute\s+on\s+function\s+sticky\.([a-z_][a-z0-9_]*)\s*\([^)]*\)\s+to\s+(.+)$/i,
-  );
-
-  if (functionGrant) {
-    const functionName = functionGrant[1].toLowerCase();
-    const grants = grantsByFunction.get(functionName) ?? new Set();
-    rolesFromClause(functionGrant[2]).forEach((role) => grants.add(role));
-    grantsByFunction.set(functionName, grants);
-  }
+  if (current.trim()) statements.push(current.trim());
+  return statements;
 }
 
-function checkObjectScope(statements) {
-  const tableSchemas = new Set();
-  const badTables = [];
-  const badSchemas = [];
-  const grantToAnon = [];
+/** The statement without its function body or literals, so words inside code are not read as DDL. */
+function outline(statement) {
+  return statement.replace(/\$([a-z_][a-z0-9_]*)?\$[\s\S]*?\$\1\$/gi, "$body$").replace(/\s+/g, " ").trim();
+}
 
+function names(value) {
+  return value.split(",").map((name) => name.trim().replace(/"/g, "").toLowerCase()).filter(Boolean);
+}
+
+const typeAliases = [
+  [/^timestamp with time zone/, "timestamptz"],
+  [/^time without time zone/, "time"],
+  [/^(int|int4)(?=$|\[)/, "integer"],
+  [/^int8(?=$|\[)/, "bigint"],
+  [/^bool(?=$|\[)/, "boolean"],
+];
+
+/** "p_id uuid default null, p_at timestamptz" and "uuid, timestamp with time zone" give the same key. */
+function signature(name, args) {
+  const types = [];
+  let depth = 0;
+  let part = "";
+  for (const character of `${args},`) {
+    if (character === "," && depth === 0) {
+      let type = part.trim().toLowerCase().replace(/\s+(default\b|=)[\s\S]*$/, "").replace(/^(in|variadic)\s+/, "");
+      // "name type" drops the name; a bare multi-word type keeps its first word.
+      if (/^[a-z_]\w* \S/.test(type) && !/^(timestamp|time|double|character|bit) /.test(type)) type = type.replace(/^\w+ /, "");
+      for (const [pattern, replacement] of typeAliases) type = type.replace(pattern, replacement);
+      if (type) types.push(type);
+      part = "";
+      continue;
+    }
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    part += character;
+  }
+  return `${name.toLowerCase()}(${types.join(", ")})`;
+}
+
+/** Every sticky.name(args) in a clause, with balanced parentheses. */
+function functionReferences(clause) {
+  const found = [];
+  const pattern = /sticky\.([a-z_][a-z0-9_]*)\s*\(/gi;
+  let match;
+  while ((match = pattern.exec(clause))) {
+    let depth = 1;
+    let end = pattern.lastIndex;
+    while (end < clause.length && depth > 0) {
+      if (clause[end] === "(") depth += 1;
+      if (clause[end] === ")") depth -= 1;
+      end += 1;
+    }
+    found.push({ key: signature(match[1], clause.slice(pattern.lastIndex, end - 1)), end });
+    pattern.lastIndex = end;
+  }
+  return found;
+}
+
+/** Replay the migrations' function statements to learn the final definitions and grants. */
+function replayFunctions(statements) {
+  const functions = new Map();
   for (const statement of statements) {
-    const createSchema = statement.match(/\bcreate\s+schema(?:\s+if\s+not\s+exists)?\s+([a-z_][a-z0-9_]*)/i);
-
-    if (createSchema && createSchema[1].toLowerCase() !== "sticky") {
-      badSchemas.push(createSchema[1]);
+    const text = outline(statement);
+    if (/^create (or replace )?function sticky\./i.test(text)) {
+      const [{ key, end }] = functionReferences(text);
+      const options = text.slice(end);
+      functions.set(key, {
+        // A replacement keeps its grants in Postgres. Requiring a fresh revoke
+        // is stricter and keeps every migration readable on its own.
+        grants: new Set(["public"]),
+        definer: /\bsecurity definer\b/i.test(options),
+        emptySearchPath: /\bset search_path (=|to) ''/i.test(options),
+      });
+      continue;
     }
-
-    const createTable = statement.match(
-      /\bcreate\s+table(?:\s+if\s+not\s+exists)?\s+([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)/i,
-    );
-
-    if (createTable) {
-      const schema = createTable[1].toLowerCase();
-      const table = createTable[2].toLowerCase();
-      tableSchemas.add(`${schema}.${table}`);
-
-      if (schema !== "sticky") {
-        badTables.push(`${schema}.${table}`);
+    if (/^drop function/i.test(text)) {
+      for (const { key } of functionReferences(text)) functions.delete(key);
+      continue;
+    }
+    if (/^alter function sticky\./i.test(text)) {
+      const [{ key, end }] = functionReferences(text);
+      const known = functions.get(key);
+      if (!known) { fail(`alter function names an unknown function sticky.${key}`); continue; }
+      const options = text.slice(end);
+      if (/\bsecurity definer\b/i.test(options)) known.definer = true;
+      if (/\bsecurity invoker\b/i.test(options)) known.definer = false;
+      if (/\bset search_path (=|to) ''/i.test(options)) known.emptySearchPath = true;
+      continue;
+    }
+    const change = text.match(/^(grant|revoke) (?:execute|all(?: privileges)?) on (all functions in schema sticky|functions? [\s\S]+) (?:to|from) ([a-z_", ]+)$/i);
+    if (!change) continue;
+    const keys = /^all functions/i.test(change[2]) ? [...functions.keys()] : functionReferences(change[2]).map(({ key }) => key);
+    for (const key of keys) {
+      const known = functions.get(key);
+      if (!known) { fail(`${change[1].toLowerCase()} names an unknown function sticky.${key}`); continue; }
+      for (const role of names(change[3])) {
+        if (change[1].toLowerCase() === "grant") known.grants.add(role);
+        else known.grants.delete(role);
       }
     }
-
-    if (/\bgrant\b/i.test(statement) && /\bto\b[\s\S]*\banon\b/i.test(statement)) {
-      grantToAnon.push(statement.replace(/\s+/g, " "));
-    }
   }
-
-  if (badSchemas.length) {
-    badSchemas.forEach((schema) => fail(`migration creates non-Sticky schema ${schema}`));
-  } else {
-    pass("migrations only create the Sticky schema");
-  }
-
-  if (badTables.length) {
-    badTables.forEach((table) => fail(`migration creates table outside sticky.*: ${table}`));
-  } else {
-    pass("all app tables are created in sticky.*");
-  }
-
-  for (const table of expectedTables) {
-    if (!tableSchemas.has(`sticky.${table}`)) {
-      fail(`missing expected table creation for sticky.${table}`);
-    }
-  }
-
-  if (expectedTables.every((table) => tableSchemas.has(`sticky.${table}`))) {
-    pass("all expected Sticky tables are present in migrations");
-  }
-
-  if (grantToAnon.length) {
-    grantToAnon.forEach((statement) => fail(`migration grants privileges to anon: ${statement}`));
-  } else {
-    pass("migrations do not grant Sticky privileges to anon");
-  }
+  return functions;
 }
 
-function checkRls(statements) {
-  const sql = statements.join(";\n");
-  const missingRls = expectedTables.filter(
-    (table) => !new RegExp(`\\balter\\s+table\\s+sticky\\.${table}\\s+enable\\s+row\\s+level\\s+security\\b`, "i").test(sql),
-  );
+function report(problems, success) {
+  if (problems.length) problems.forEach(fail);
+  else pass(success);
+}
 
-  if (missingRls.length) {
-    missingRls.forEach((table) => fail(`missing RLS enablement for sticky.${table}`));
-  } else {
-    pass("all expected Sticky tables enable RLS");
+function checkObjectScope(outlines) {
+  const tables = new Set();
+  const badSchemas = [];
+  const grantsToAnon = [];
+  for (const text of outlines) {
+    const schema = text.match(/^create schema (?:if not exists )?([a-z_][a-z0-9_]*)/i);
+    if (schema && schema[1].toLowerCase() !== "sticky") badSchemas.push(`migration creates non-Sticky schema ${schema[1]}`);
+    const created = text.match(/^create (?:unlogged )?table (?:if not exists )?(?:([a-z_][a-z0-9_]*)\.)?([a-z_][a-z0-9_]*)/i);
+    if (created) tables.add(`${(created[1] ?? "public").toLowerCase()}.${created[2].toLowerCase()}`);
+    const dropped = text.match(/^drop table (?:if exists )?([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)/i);
+    if (dropped) tables.delete(dropped[1].toLowerCase());
+    if (/^grant\b/i.test(text) && /\bto\b.*\banon\b/i.test(text)) grantsToAnon.push(`migration grants privileges to anon: ${text}`);
   }
+  report(badSchemas, "migrations only create the Sticky schema");
+  report([...tables].filter((table) => !table.startsWith("sticky.")).map((table) => `migration creates table outside sticky.*: ${table}`),
+    "all app tables are created in sticky.*");
+  report([
+    ...Object.keys(expectedTables).filter((table) => !tables.has(`sticky.${table}`)).map((table) => `missing expected table creation for sticky.${table}`),
+    ...[...tables].filter((table) => table.startsWith("sticky.") && !(table.slice(7) in expectedTables)).map((table) => `${table} is not listed in expectedTables; decide how it is protected`),
+  ], `all ${Object.keys(expectedTables).length} Sticky tables are present and accounted for`);
+  report(grantsToAnon, "migrations do not grant Sticky privileges to anon");
+}
+
+function checkRls(outlines) {
+  const enabled = new Set();
+  const policies = new Map();
+  const problems = [];
+  for (const text of outlines) {
+    const rls = text.match(/^alter table (?:only )?sticky\.([a-z0-9_]+) (enable|disable) row level security/i);
+    if (rls) {
+      if (rls[2].toLowerCase() === "enable") enabled.add(rls[1].toLowerCase());
+      else enabled.delete(rls[1].toLowerCase());
+    }
+    const policy = text.match(/^(create|drop) policy (?:if exists )?("[^"]+"|\S+) on sticky\.([a-z0-9_]+)/i);
+    if (policy) {
+      const table = policy[3].toLowerCase();
+      if (!policies.has(table)) policies.set(table, new Set());
+      if (policy[1].toLowerCase() === "create") policies.get(table).add(policy[2]);
+      else policies.get(table).delete(policy[2]);
+    }
+  }
+  for (const [table, access] of Object.entries(expectedTables)) {
+    if (!enabled.has(table)) problems.push(`missing RLS enablement for sticky.${table}`);
+    const count = policies.get(table)?.size ?? 0;
+    if (access === "server" && count) problems.push(`server-only table sticky.${table} has a row policy`);
+    if (access === "owner" && !count) problems.push(`sticky.${table} has no owner policy`);
+  }
+  report(problems, "every Sticky table enables RLS and matches its owner or server-only policy");
 }
 
 function checkFunctions(statements) {
-  const grantsByFunction = new Map();
-  const finalFunctionDefinitions = new Map();
-
-  for (const statement of statements) {
-    const createdFunction = noteCreateFunction(statement, grantsByFunction);
-
-    if (createdFunction) {
-      finalFunctionDefinitions.set(createdFunction, statement);
-    }
-
-    applyGrantStatement(statement, grantsByFunction);
-  }
-
-  for (const [functionName, statement] of finalFunctionDefinitions) {
-    if (/\bsecurity\s+definer\b/i.test(statement) && !/\bset\s+search_path\s*=\s*''/i.test(statement)) {
-      fail(`security-definer function sticky.${functionName} does not use search_path = ''`);
-    }
-  }
-
-  const definerFailures = failures.filter((message) =>
-    message.startsWith("security-definer function"),
-  );
-
-  if (!definerFailures.length) {
-    pass("final security-definer functions use empty pinned search paths");
-  }
-
-  const publicOrAnon = [];
-  const unexpectedAuthenticated = [];
-
-  for (const [functionName, grants] of [...grantsByFunction.entries()].sort()) {
-    if (grants.has("public") || grants.has("anon")) {
-      publicOrAnon.push(functionName);
-    }
-
-    if (grants.has("authenticated") && !authenticatedRpcAllowlist.has(functionName)) {
-      unexpectedAuthenticated.push(functionName);
-    }
-  }
-
-  if (publicOrAnon.length) {
-    publicOrAnon.forEach((functionName) =>
-      fail(`final execute grants leave sticky.${functionName} callable by public or anon`),
-    );
-  } else {
-    pass("final execute grants leave no Sticky function callable by public or anon");
-  }
-
-  if (unexpectedAuthenticated.length) {
-    unexpectedAuthenticated.forEach((functionName) =>
-      fail(`sticky.${functionName} is unexpectedly executable by authenticated`),
-    );
-  } else {
-    pass("authenticated RPC execute grants match the Sticky allowlist");
-  }
+  const functions = [...replayFunctions(statements)].sort(([first], [second]) => first.localeCompare(second));
+  report(functions.filter(([, item]) => item.definer && !item.emptySearchPath).map(([key]) => `security-definer function sticky.${key} does not use search_path = ''`),
+    "final security-definer functions use empty pinned search paths");
+  report(functions.filter(([, item]) => item.grants.has("public") || item.grants.has("anon")).map(([key]) => `final execute grants leave sticky.${key} callable by public or anon`),
+    `final execute grants leave none of ${functions.length} Sticky functions callable by public or anon`);
+  const callable = new Set(functions.filter(([, item]) => item.grants.has("authenticated")).map(([key]) => key.split("(")[0]));
+  report([
+    ...[...callable].filter((name) => !authenticatedRpcAllowlist.has(name)).map((name) => `sticky.${name} is unexpectedly executable by authenticated`),
+    ...[...authenticatedRpcAllowlist].filter((name) => !callable.has(name)).map((name) => `the authenticated allowlist still names sticky.${name}, which browsers cannot call`),
+  ], "authenticated RPC execute grants match the Sticky allowlist exactly");
 }
 
 async function main() {
@@ -289,8 +292,10 @@ async function main() {
   );
   const statements = migrations.flatMap((migration) => splitStatements(migration.contents));
 
-  checkObjectScope(statements);
-  checkRls(statements);
+  const outlines = statements.map(outline);
+
+  checkObjectScope(outlines);
+  checkRls(outlines);
   checkFunctions(statements);
 
   console.log("");

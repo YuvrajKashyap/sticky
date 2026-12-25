@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   compareDueSchedules,
   dueScheduleGroupKey,
+  orderLike,
+  placeAmongVisible,
   reorderItemsWithinVisibleSubset,
   compareTasksByDueSchedule,
   reorderTasksWithinDueGroup,
@@ -100,5 +102,24 @@ describe("Sticky due-date task ordering", () => {
         { dueDate: "2026-08-06", dueTime: null },
       ),
     ).toBeLessThan(0);
+  });
+});
+
+describe("placeAmongVisible", () => {
+  it("drops between visible neighbours and leaves hidden tasks where they were", () => {
+    expect(placeAmongVisible(["a", "hidden", "b", "c"], ["c", "a", "b"], "c")).toEqual(["c", "a", "hidden", "b"]);
+    expect(placeAmongVisible(["a", "hidden", "b", "c"], ["b", "c", "a"], "a")).toEqual(["hidden", "b", "c", "a"]);
+  });
+
+  it("accepts a task that is new to the list", () => {
+    expect(placeAmongVisible(["a", "b"], ["a", "x", "b"], "x")).toEqual(["a", "x", "b"]);
+    expect(placeAmongVisible([], ["x"], "x")).toEqual(["x"]);
+  });
+});
+
+describe("orderLike", () => {
+  it("restores an earlier order, skipping what is gone and keeping what is new", () => {
+    expect(orderLike(["c", "a", "new"], ["a", "b", "c"])).toEqual(["a", "new", "c"]);
+    expect(orderLike(["new", "b", "a"], ["a", "b"])).toEqual(["new", "a", "b"]);
   });
 });

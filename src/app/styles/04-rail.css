@@ -1,0 +1,480 @@
+/* ----------------------------------------------------------------------
+   4 · List rail
+   ---------------------------------------------------------------------- */
+
+.list-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 14px 14px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(26px) saturate(150%);
+  border-right: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  animation: rail-in 0.5s var(--ease-out) both;
+}
+
+.brand-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+}
+
+.rail-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--ink-soft);
+  transition: background var(--speed-fast) var(--ease-out);
+}
+
+.rail-menu-button:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Three fanned sticky slips as the brand mark */
+.brand-symbol {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.brand-symbol span {
+  position: absolute;
+  inset: 3px;
+  border-radius: 6px;
+  box-shadow: 0 2px 5px rgba(74, 58, 34, 0.24);
+  transition: transform var(--speed) var(--ease-out);
+}
+
+.brand-symbol span:nth-child(1) {
+  background: var(--sun-strong);
+  transform: rotate(-9deg) translate(-2px, 1px);
+}
+
+.brand-symbol span:nth-child(2) {
+  background: var(--coral-strong);
+  transform: rotate(4deg) translate(1px, -1px);
+}
+
+.brand-symbol span:nth-child(3) {
+  background: linear-gradient(140deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  transform: rotate(-2deg);
+}
+
+.brand-block:hover .brand-symbol span:nth-child(1) {
+  transform: rotate(-16deg) translate(-4px, 2px);
+}
+
+.brand-block:hover .brand-symbol span:nth-child(2) {
+  transform: rotate(10deg) translate(3px, -2px);
+}
+
+.brand-block:hover .brand-symbol span:nth-child(3) {
+  transform: rotate(0deg) translateY(-1px);
+}
+
+.brand-block h1 {
+  font-family: var(--font-hand);
+  font-size: 1.05rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: linear-gradient(100deg, var(--accent-bright) 0%, var(--accent-deep) 55%, var(--neon-cyan) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.new-list-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: var(--on-accent);
+  background: linear-gradient(140deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  box-shadow: 0 8px 20px rgba(var(--accent-rgb), 0.35);
+  transition: transform var(--speed-fast) var(--ease-out), box-shadow var(--speed) var(--ease-out);
+}
+
+.new-list-button:hover {
+  transform: translateY(-1.5px);
+  box-shadow: 0 12px 26px rgba(var(--accent-rgb), 0.45);
+}
+
+.new-list-button:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.rail-primary-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+  transition: background var(--speed-fast) var(--ease-out), color var(--speed-fast) var(--ease-out);
+}
+
+.rail-primary-nav button:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.rail-primary-nav button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.rail-primary-nav button span {
+  flex: 1;
+  text-align: left;
+}
+
+.rail-count {
+  font-weight: 800;
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-primary-nav button.active .rail-count {
+  color: var(--accent-ink);
+}
+
+.rail-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 0;
+  font-size: 0.71rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.rail-section-heading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--ink-faint);
+  transition: background var(--speed-fast) var(--ease-out), color var(--speed-fast) var(--ease-out);
+}
+
+.rail-section-heading button:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.rail-section-heading strong {
+  font-size: 0.75rem;
+}
+
+.list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  min-height: 60px;
+  padding-bottom: 4px;
+}
+
+.list-tab-wrap {
+  border-radius: 12px;
+}
+
+.list-tab-wrap.dragging {
+  opacity: 0.85;
+  z-index: 5;
+}
+
+.list-tab-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Board-visibility checkbox drawn as a tiny sticky slip */
+.list-board-toggle {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.list-board-toggle input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.list-board-toggle span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+  transition: background var(--speed-fast) var(--ease-out), box-shadow var(--speed-fast) var(--ease-out),
+    transform var(--speed-fast) var(--ease-out);
+}
+
+.list-board-toggle input:checked + span {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.list-board-toggle input:checked + span::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 8px;
+  width: 6px;
+  height: 3.5px;
+  border-left: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: rotate(-45deg);
+}
+
+.list-board-toggle:hover span {
+  transform: scale(1.12);
+}
+
+.list-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px 8px 4px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+  transition: color var(--speed-fast) var(--ease-out);
+}
+
+.list-tab:hover {
+  color: var(--ink);
+}
+
+.list-tab.active {
+  color: var(--ink);
+}
+
+.list-tab-active-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+  z-index: 0;
+}
+
+.list-tab > *:not(.list-tab-active-glow) {
+  position: relative;
+  z-index: 1;
+}
+
+.list-tab.hidden-on-board .list-tab-name {
+  opacity: 0.5;
+}
+
+.list-tab .drag-handle {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-faint);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity var(--speed-fast) var(--ease-out);
+}
+
+.list-tab:hover .drag-handle,
+.list-tab:focus-visible .drag-handle {
+  opacity: 1;
+}
+
+.list-tab-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 2px;
+  transition: transform var(--speed-fast) var(--ease-out), box-shadow var(--speed-fast) var(--ease-out);
+}
+
+.list-tab:hover .list-tab-dot {
+  transform: scale(1.2);
+  box-shadow: 0 0 8px currentColor;
+}
+
+.list-tab.color-sun .list-tab-dot { background: var(--sun-edge); }
+.list-tab.color-coral .list-tab-dot { background: var(--coral-edge); }
+.list-tab.color-mint .list-tab-dot { background: var(--mint-edge); }
+.list-tab.color-sky .list-tab-dot { background: var(--sky-edge); }
+.list-tab.color-violet .list-tab-dot { background: var(--violet-edge); }
+.list-tab.color-ink .list-tab-dot { background: var(--ink-edge); }
+
+.list-tab-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-tab-counts {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-tab-counts small {
+  font-size: 0.71rem;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.list-tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-height: 0;
+  overflow: hidden;
+  padding: 0 6px;
+  opacity: 0;
+  transition: max-height var(--speed) var(--ease-out), opacity var(--speed) var(--ease-out);
+}
+
+.list-tab-wrap:hover .list-tab-actions,
+.list-tab-wrap:focus-within .list-tab-actions {
+  max-height: 36px;
+  opacity: 1;
+}
+
+.list-tab-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--ink-faint);
+  transition: background var(--speed-fast) var(--ease-out), color var(--speed-fast) var(--ease-out),
+    transform var(--speed-fast) var(--ease-out);
+}
+
+.list-tab-actions button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  transform: translateY(-1px);
+}
+
+.list-tab-actions button:last-child:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.archived-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.archived-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.archived-list-item:hover {
+  background: var(--surface-sunken);
+}
+
+.archived-list-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived-list-counts {
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.archived-list-counts small {
+  opacity: 0.7;
+  margin-left: 4px;
+}
+
+.archived-list-item button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  transition: background var(--speed-fast) var(--ease-out), color var(--speed-fast) var(--ease-out);
+}
+
+.archived-list-item button:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.rail-add-list-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-weight: 800;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+  border: 1.5px dashed var(--line-strong);
+  transition: color var(--speed-fast) var(--ease-out), border-color var(--speed-fast) var(--ease-out),
+    background var(--speed-fast) var(--ease-out);
+}
+
+.rail-add-list-button:hover {
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

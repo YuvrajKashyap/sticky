@@ -11,7 +11,10 @@ const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 export function occurrenceLocalDay(timezone = "UTC", now = new Date()) {
   let formatter = dateFormatters.get(timezone);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const options = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+    // One damaged record must not stop every other task from loading.
+    try { formatter = new Intl.DateTimeFormat("en-CA", { ...options, timeZone: timezone }); }
+    catch { formatter = new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "America/Chicago" }); }
     if (dateFormatters.size >= 256) dateFormatters.clear();
     dateFormatters.set(timezone, formatter);
   }

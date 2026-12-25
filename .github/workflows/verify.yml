@@ -15,27 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Verify Sticky
-    runs-on: ubuntu-latest
+  # Each job reports on its own, so a new advisory or a missing browser package
+  # can never hide the result of the type checks, tests or build.
+  checks:
+    name: Types, lint, unit tests and build
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CI: true
       NEXT_TELEMETRY_DISABLED: "1"
-
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7.0.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.0.0
         with:
           node-version: "24"
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
+      - run: npm ci
       - name: Restore Next.js build cache
         uses: actions/cache@v6.1.0
         with:
@@ -43,13 +38,53 @@ jobs:
           key: ${{ runner.os }}-next-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-next-${{ hashFiles('package-lock.json') }}-
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run security:check
+      - run: npm run schema:check
+      - run: npm run build
 
+  dependencies:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI: true
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run audit:moderate
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: true
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Restore Next.js build cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-next-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-next-${{ hashFiles('package-lock.json') }}-
       - name: Install Playwright browser
         run: npx playwright install --with-deps chrome
-
-      - name: Run verification gate
-        run: npm run verify
-
+      - run: npm run test:e2e
       - name: Retain browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v7.0.1
@@ -60,7 +95,7 @@ jobs:
 
   database:
     name: Verify authenticated persistence
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       CI: true

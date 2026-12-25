@@ -17,7 +17,9 @@ grant can be disconnected independently in Connections.
 
 All OAuth clients share the same MCP catalog. An omitted scope requests the
 six advertised task and calendar permissions, shown at consent. An explicit
-subset remains a subset. Google tools require a separate Google connection.
+subset remains a subset. Google tools require a separate
+Google connection and Google permissions, which the person chooses in their own
+section of the consent screen. They start off.
 Human-only actions, including the owner bulk sync override, stay in the app.
 
 `STICKY_OAUTH_CLIENTS` can still configure a fixed ID, display name and exact

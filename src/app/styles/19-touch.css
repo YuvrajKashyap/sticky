@@ -1,0 +1,95 @@
+/* ----------------------------------------------------------------------
+   17c · Touch feedback — tap ignites the aurora (no hover on phones)
+   Scoped to coarse pointers so desktop mouse behaviour never changes.
+   ---------------------------------------------------------------------- */
+
+@media (hover: none) and (pointer: coarse) {
+  /* Pressing a list panel lights its aurora, centered under the touch */
+  .board-column:active .column-paper-stack::before,
+  .board-column:active .column-paper-stack::after {
+    opacity: 1;
+  }
+
+  .task-card {
+    transition: box-shadow 0.24s var(--ease-out), background var(--speed-fast) var(--ease-out),
+      transform 0.14s var(--ease-out);
+  }
+
+  .task-card:active {
+    transform: scale(0.985);
+  }
+
+  .task-card:active::before {
+    width: 4px;
+    box-shadow: 0 0 12px 0 currentColor;
+  }
+
+  .list-tab {
+    transition: color var(--speed-fast) var(--ease-out), transform 0.12s var(--ease-out);
+  }
+
+  .list-tab:active {
+    transform: scale(0.95);
+  }
+
+  .new-list-button:active {
+    transform: scale(0.93);
+  }
+
+  .board-add-task {
+    transition: border-color var(--speed-fast) var(--ease-out), transform 0.12s var(--ease-out);
+  }
+
+  .board-add-task:active {
+    transform: scale(0.99);
+    border-color: var(--accent);
+  }
+
+  /* No hover on touch — subtask tools must always be reachable */
+  .subtask-move,
+  .subtask-drag,
+  .subtask-delete {
+    opacity: 1;
+  }
+
+  .subtask-move:disabled {
+    opacity: 0.25 !important;
+  }
+
+  .subtask-check:active {
+    transform: scale(0.92);
+  }
+
+  /* Fingers get a 44px target around small round controls; what you see keeps
+     its size. */
+  .task-check,
+  .completed-check,
+  .subtask-check,
+  .column-menu,
+  .toast-close {
+    position: relative;
+  }
+
+  .task-check::after,
+  .completed-check::after,
+  .subtask-check::after,
+  .toast-close::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+    border-radius: 50%;
+  }
+
+  .column-menu::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+
+  .toast > button:not(.toast-close),
+  .paused-resume,
+  .plate-show-more,
+  .clear-completed {
+    min-height: 44px;
+  }
+}

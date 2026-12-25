@@ -1,0 +1,63 @@
+/* ----------------------------------------------------------------------
+   19 · Extended color channels (ember, rose, lime, teal, azure, magenta)
+   ---------------------------------------------------------------------- */
+
+.list-tab.color-ember .list-tab-dot { background: var(--ember-edge); }
+.board-column.color-ember { background: linear-gradient(180deg, color-mix(in srgb, var(--ember-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--ember-edge); }
+.board-column.color-ember .column-pin { background: var(--ember-edge); box-shadow: 0 0 10px var(--ember-edge); }
+.board-column.color-ember .column-title-button h2 { color: var(--ember-ink); }
+.task-card.color-ember::before { background: var(--ember-edge); }
+.pulse-task.color-ember::before { background: var(--ember-edge); }
+.command-item-icon.color-ember { background: var(--ember-tint); color: var(--ember-ink); }
+.color-choice.color-ember::before { background: var(--ember-edge); }
+.calendar-task.color-ember i, .calendar-agenda-task.color-ember i { background: var(--ember-edge); }
+
+.list-tab.color-rose .list-tab-dot { background: var(--rose-edge); }
+.board-column.color-rose { background: linear-gradient(180deg, color-mix(in srgb, var(--rose-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--rose-edge); }
+.board-column.color-rose .column-pin { background: var(--rose-edge); box-shadow: 0 0 10px var(--rose-edge); }
+.board-column.color-rose .column-title-button h2 { color: var(--rose-ink); }
+.task-card.color-rose::before { background: var(--rose-edge); }
+.pulse-task.color-rose::before { background: var(--rose-edge); }
+.command-item-icon.color-rose { background: var(--rose-tint); color: var(--rose-ink); }
+.color-choice.color-rose::before { background: var(--rose-edge); }
+.calendar-task.color-rose i, .calendar-agenda-task.color-rose i { background: var(--rose-edge); }
+
+.list-tab.color-lime .list-tab-dot { background: var(--lime-edge); }
+.board-column.color-lime { background: linear-gradient(180deg, color-mix(in srgb, var(--lime-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--lime-edge); }
+.board-column.color-lime .column-pin { background: var(--lime-edge); box-shadow: 0 0 10px var(--lime-edge); }
+.board-column.color-lime .column-title-button h2 { color: var(--lime-ink); }
+.task-card.color-lime::before { background: var(--lime-edge); }
+.pulse-task.color-lime::before { background: var(--lime-edge); }
+.command-item-icon.color-lime { background: var(--lime-tint); color: var(--lime-ink); }
+.color-choice.color-lime::before { background: var(--lime-edge); }
+.calendar-task.color-lime i, .calendar-agenda-task.color-lime i { background: var(--lime-edge); }
+
+.list-tab.color-teal .list-tab-dot { background: var(--teal-edge); }
+.board-column.color-teal { background: linear-gradient(180deg, color-mix(in srgb, var(--teal-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--teal-edge); }
+.board-column.color-teal .column-pin { background: var(--teal-edge); box-shadow: 0 0 10px var(--teal-edge); }
+.board-column.color-teal .column-title-button h2 { color: var(--teal-ink); }
+.task-card.color-teal::before { background: var(--teal-edge); }
+.pulse-task.color-teal::before { background: var(--teal-edge); }
+.command-item-icon.color-teal { background: var(--teal-tint); color: var(--teal-ink); }
+.color-choice.color-teal::before { background: var(--teal-edge); }
+.calendar-task.color-teal i, .calendar-agenda-task.color-teal i { background: var(--teal-edge); }
+
+.list-tab.color-azure .list-tab-dot { background: var(--azure-edge); }
+.board-column.color-azure { background: linear-gradient(180deg, color-mix(in srgb, var(--azure-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--azure-edge); }
+.board-column.color-azure .column-pin { background: var(--azure-edge); box-shadow: 0 0 10px var(--azure-edge); }
+.board-column.color-azure .column-title-button h2 { color: var(--azure-ink); }
+.task-card.color-azure::before { background: var(--azure-edge); }
+.pulse-task.color-azure::before { background: var(--azure-edge); }
+.command-item-icon.color-azure { background: var(--azure-tint); color: var(--azure-ink); }
+.color-choice.color-azure::before { background: var(--azure-edge); }
+.calendar-task.color-azure i, .calendar-agenda-task.color-azure i { background: var(--azure-edge); }
+
+.list-tab.color-magenta .list-tab-dot { background: var(--magenta-edge); }
+.board-column.color-magenta { background: linear-gradient(180deg, color-mix(in srgb, var(--magenta-tint) 70%, transparent) 0%, var(--surface) 110px); border-top-color: var(--magenta-edge); }
+.board-column.color-magenta .column-pin { background: var(--magenta-edge); box-shadow: 0 0 10px var(--magenta-edge); }
+.board-column.color-magenta .column-title-button h2 { color: var(--magenta-ink); }
+.task-card.color-magenta::before { background: var(--magenta-edge); }
+.pulse-task.color-magenta::before { background: var(--magenta-edge); }
+.command-item-icon.color-magenta { background: var(--magenta-tint); color: var(--magenta-ink); }
+.color-choice.color-magenta::before { background: var(--magenta-edge); }
+.calendar-task.color-magenta i, .calendar-agenda-task.color-magenta i { background: var(--magenta-edge); }

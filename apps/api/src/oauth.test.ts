@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { validateAuthorization, oauthMetadata, oauthResource, pkceChallenge } from "./oauth";
+import { grantedScopes, validateAuthorization, oauthMetadata, oauthResource, pkceChallenge } from "./oauth";
 
 const parameters = () => new URLSearchParams({
   client_id: "https://chatgpt.com/oauth/client.json",
@@ -38,6 +38,13 @@ describe("ChatGPT OAuth boundary", () => {
     const params = parameters(); params.set(key, value);
     await expect(validateAuthorization(params)).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
+  });
+  it("never grants Google unless the person chose it, whatever the client asked for", () => {
+    const requested = ["tasks:read", "google:read", "google:write", "google:destructive"];
+    expect(grantedScopes(requested, [])).toEqual(["tasks:read"]);
+    expect(grantedScopes(["tasks:read"], ["google:read"])).toEqual(["tasks:read", "google:read"]);
+    expect(grantedScopes(["tasks:read"], ["google:destructive"])).toEqual(["tasks:read", "google:read", "google:write", "google:destructive"]);
+    expect(oauthMetadata().scopes_supported.some((scope) => scope.startsWith("google"))).toBe(false);
   });
   it("rejects duplicated security parameters", async () => {
     const params = parameters(); params.append("redirect_uri", "https://evil.example");

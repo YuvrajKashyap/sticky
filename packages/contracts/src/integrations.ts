@@ -25,6 +25,7 @@ export const apiCredentialCreateSchema = z.object({
   scopes: z.array(z.enum([
     "tasks:read", "tasks:write", "tasks:destructive",
     "calendar:read", "calendar:write", "calendar:destructive",
+    "google:read", "google:write", "google:destructive",
     "integrations:read", "integrations:write",
   ])).min(1),
 });
