@@ -184,6 +184,23 @@ async function authorizeWebRpc(args: Record<string, unknown>, userId: string) {
   ]);
 }
 
+const taskOrderCommands = new Set(["reorder_tasks", "move_task_to_position"]);
+
+/**
+ * A screen can be moments behind an agent or another device. Neighbours that
+ * were completed, moved or deleted since are left out of the new order, so they
+ * cannot block the drag. The dragged task itself is still checked in full.
+ */
+async function withoutStaleNeighbours(args: Record<string, unknown>, userId: string) {
+  const ids = z.array(z.uuid()).parse(args.p_task_ids);
+  if (!ids.length) return args;
+  const { data, error } = await getRuntime().db.from("tasks").select("id")
+    .eq("user_id", userId).eq("list_id", z.uuid().parse(args.p_target_list_id ?? args.p_list_id)).eq("is_completed", false).in("id", ids);
+  if (error) throw error;
+  const current = new Set((data ?? []).map((row) => String(row.id)));
+  return { ...args, p_task_ids: ids.filter((id) => id === args.p_task_id || current.has(id)) };
+}
+
 export function createApiApp() {
 const app = new Hono<Env>();
   app.use("*", secureHeaders());
@@ -331,9 +348,10 @@ const app = new Hono<Env>();
       const db = getRuntime().db;
       if (body.kind === "rpc") {
         const undoable = undoCommands.has(body.name);
-        if (!undoable) await authorizeWebRpc(body.args, actor.userId);
+        const args = taskOrderCommands.has(body.name) ? await withoutStaleNeighbours(body.args, actor.userId) : body.args;
+        if (!undoable) await authorizeWebRpc(args, actor.userId);
         const result = await db.rpc(body.name, {
-          ...body.args,
+          ...args,
           p_request_user_id: actor.userId,
         });
         if (result.error) throw databaseRefusal(result.error);
@@ -345,9 +363,9 @@ const app = new Hono<Env>();
           source: "web",
           request_id: actor.requestId,
           idempotency_key: actor.idempotencyKey,
-          metadata: { args: body.args },
+          metadata: { args },
         });
-        if (!undoable && typeof body.args.p_task_id === "string") await syncTaskReminder(actor, body.args.p_task_id);
+        if (!undoable && typeof args.p_task_id === "string") await syncTaskReminder(actor, args.p_task_id);
         return { result: { data: result.data, error: null } };
       }
 

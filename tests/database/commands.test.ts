@@ -111,6 +111,35 @@ describe("commands, recovery and agents on the real database", () => {
       expect(order.map((row) => row.id)).toEqual([first, moved, second]);
     });
 
+    it.each(["move_task_to_position", "reorder_tasks"])("%s ignores neighbours that were completed, moved or deleted elsewhere", async (name) => {
+      const listId = randomUUID();
+      await ok(admin.from("lists").insert({ id: listId, user_id: owner.userId, name: `Busy ${name}` }));
+      const add = (sort_order: number, values = {}) => addTask({ list_id: listId, sort_order, ...values });
+      const [first, completed, elsewhere, second] = [await add(1), await add(2, { is_completed: true, completed_at: new Date().toISOString() }), await add(3, { list_id: owner.listId }), await add(4)];
+      const foreign = await addTask({ sort_order: 7 }, other);
+      const task = await add(5, name === "reorder_tasks" ? {} : { list_id: owner.listId });
+      const untouched = () => ok(admin.from("tasks").select("id,list_id,sort_order").in("id", [completed, elsewhere, foreign]).order("id"));
+      const before = await untouched();
+
+      const order = [second, completed, elsewhere, randomUUID(), foreign, task, first];
+      const response = await rpc(name, name === "reorder_tasks"
+        ? { p_list_id: listId, p_task_ids: order }
+        : { p_task_id: task, p_target_list_id: listId, p_task_ids: order });
+
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const active = await ok(admin.from("tasks").select("id").eq("list_id", listId).eq("is_completed", false).order("sort_order"));
+      expect(active.map((row) => row.id)).toEqual([second, task, first]);
+      expect(await untouched()).toEqual(before);
+    });
+
+    it("still refuses to move someone else's task or move into their list", async () => {
+      const foreign = await addTask({}, other);
+      const mine = await addTask();
+      expect((await rpc("move_task_to_position", { p_task_id: foreign, p_target_list_id: owner.listId, p_task_ids: [foreign] })).status).toBe(403);
+      expect((await rpc("move_task_to_position", { p_task_id: mine, p_target_list_id: other.listId, p_task_ids: [mine] })).status).toBe(403);
+      expect((await rpc("reorder_tasks", { p_list_id: other.listId, p_task_ids: [foreign] })).status).toBe(403);
+    });
+
     it("turns repeat off and back on, and lists a paused routine until it resumes", async () => {
       const { id, taskId } = await addRoutine();
       const [rule] = await ok(admin.from("task_recurrence_rules").select("*").eq("id", id)) as Array<Record<string, unknown>>;
