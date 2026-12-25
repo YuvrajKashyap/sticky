@@ -43,7 +43,7 @@ import { format } from "date-fns";
 import { AnimatePresence, MotionConfig } from "framer-motion";
 import { Bell, CalendarDays, Command as CommandIcon, Layers3, Monitor, Sparkles, TriangleAlert } from "lucide-react";
 import dynamic from "next/dynamic";
-import { type CSSProperties, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 const loadCalendar = () => import("./StickyCalendar").then((module) => module.StickyCalendar);
 const loadOverview = () => import("./StickyOverview").then((module) => module.StickyOverview);
@@ -51,6 +51,16 @@ const loadConnections = () => import("./StickyConnections").then((module) => mod
 const StickyCalendar = dynamic(loadCalendar);
 const StickyOverview = dynamic(loadOverview);
 const StickyConnections = dynamic(loadConnections);
+
+/**
+ * A placeholder while a screen's code loads. A screen the server already drew
+ * gets none: React would swap the drawn screen for it if anything were pressed
+ * before the code arrived. Fixed for the visit, so the screen never remounts.
+ */
+function LazyScreen({ drawnByServer, children }: { drawnByServer: boolean; children: ReactNode }) {
+  const [drawn] = useState(drawnByServer);
+  return drawn ? children : <Suspense fallback={null}>{children}</Suspense>;
+}
 
 type StickyWorkspaceProps = {
   initialData: StickyWorkspaceData;
@@ -782,7 +792,7 @@ export function StickyWorkspace({
               ) : null}
 
               {viewMode === "calendar" ? (
-                <Suspense fallback={null}>
+                <LazyScreen drawnByServer={initialViewMode === "calendar"}>
                   <StickyCalendar
                     mode={mode}
                     initialViewMode={initialCalendarView}
@@ -798,7 +808,7 @@ export function StickyWorkspace({
                       setSelectedTaskId(occurrence?.parentTaskId ?? board.calendarTasks.find((task) => task.id === taskId)?.parentTaskId ?? taskId);
                     }}
                   />
-                </Suspense>
+                </LazyScreen>
               ) : (
                 <>
                   <section
@@ -901,7 +911,7 @@ export function StickyWorkspace({
               />
             ) : null}
 
-            <Suspense fallback={null}>
+            <LazyScreen drawnByServer={initialOverviewOpen ?? false}>
               <AnimatePresence>
                 {overviewOpen ? (
                   <StickyOverview
@@ -932,7 +942,7 @@ export function StickyWorkspace({
                   />
                 ) : null}
               </AnimatePresence>
-            </Suspense>
+            </LazyScreen>
             {connectionsOpen || connectionsUsed ? (
               <Suspense fallback={null}>
                 <StickyConnections open={connectionsOpen} notice={googleNotice} onClose={() => view.setConnectionsOpen(false)} />
