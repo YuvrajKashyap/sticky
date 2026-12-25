@@ -43,6 +43,25 @@ const items: DailyAgendaItems = {
     dueTime: "14:00:00",
     sortOrder: 2000,
   }],
+  overdueTasks: [{
+    id: "task-6",
+    listId: "list-1",
+    listName: "Software",
+    title: "Renew domain",
+    dueTime: null,
+    dueDate: "2026-07-17",
+    sortOrder: 1000,
+  }],
+  overdueSubtasks: [{
+    id: "subtask-4",
+    listId: "list-2",
+    listName: "Immigration",
+    parentTaskId: "task-5",
+    parentTitle: "Prepare O-1",
+    title: "Scan passport",
+    dueDate: "2026-07-16",
+    sortOrder: 1000,
+  }],
   undatedTasks: [{
     id: "task-3",
     listId: "list-2",
@@ -99,6 +118,23 @@ describe("daily Poke agenda", () => {
     expect(selected.upcomingItems.map((item) => item.id)).toContain("future-step");
   });
 
+  it("lists overdue work but never a routine's missed or paused days", () => {
+    const row = { list_id: "list-pa", due_time: null, sort_order: 1000 };
+    const selected = selectDailyAgendaItems(
+      "2026-07-20",
+      [{ id: "list-pa", name: "PA", sort_order: 1000 }],
+      [
+        { ...row, id: "late", title: "Late", due_date: "2026-07-18", routine_id: null, occurrence_status: null },
+        { ...row, id: "missed", title: "Water plants", due_date: "2026-07-19", routine_id: "r", occurrence_status: "missed" },
+        { ...row, id: "today", title: "Water plants", due_date: "2026-07-20", routine_id: "r", occurrence_status: "pending" },
+        { ...row, id: "paused", title: "Stretch", due_date: "2026-07-20", routine_id: "s", occurrence_status: "not_scheduled" },
+      ],
+      [],
+    );
+    expect(selected.overdueTasks.map((task) => task.id)).toEqual(["late"]);
+    expect(selected.dueTasks.map((task) => task.id)).toEqual(["today"]);
+  });
+
   it("renders today's items, every active undated item, and then the next three dated items", () => {
     const message = buildDailyAgendaMessage("2026-07-19", "America/Chicago", items, {
       siteUrl: "https://sticky.example.com",
@@ -107,6 +143,9 @@ describe("daily Poke agenda", () => {
     expect(message).toContain("TODAY'S TASKS (2)");
     expect(message).toContain("Software - Ship Sticky at 9:30 AM");
     expect(message).toContain("Software - Projects\n  ↳ Racial detection");
+    expect(message).toContain("OVERDUE (2)\n• Thu, Jul 16 · Immigration - Prepare O-1\n  ↳ Scan passport\n• Fri, Jul 17 · Software - Renew domain");
+    expect(message.indexOf("TODAY'S TASKS")).toBeLessThan(message.indexOf("OVERDUE"));
+    expect(message.indexOf("OVERDUE")).toBeLessThan(message.indexOf("ACTIVE WITHOUT A DUE DATE"));
     expect(message).toContain("TOP 3 UPCOMING (2)");
     expect(message).toContain("Mon, Jul 20 · Immigration - Prepare O-1\n  ↳ Collect evidence");
     expect(message).toContain("Wed, Jul 22 · Software - Release agenda at 2:00 PM");
@@ -120,6 +159,8 @@ describe("daily Poke agenda", () => {
     const message = buildDailyAgendaMessage("2026-07-19", "America/Chicago", {
       dueTasks: [],
       dueSubtasks: [],
+      overdueTasks: [],
+      overdueSubtasks: [],
       upcomingItems: [],
       undatedTasks: [],
       undatedSubtasks: [],
@@ -127,6 +168,7 @@ describe("daily Poke agenda", () => {
 
     expect(message).toContain("TEST - Sticky daily agenda");
     expect(message).toContain("Nothing is due today.");
+    expect(message).toContain("Nothing is overdue.");
     expect(message).toContain("No upcoming dated tasks.");
     expect(message).toContain("No active undated tasks.");
   });

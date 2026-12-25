@@ -24,8 +24,8 @@ test("monthly capture selects multiple dates and preserves them through completi
   const formBox = await form.boundingBox();
   const columnBox = await form.locator("..").boundingBox();
   expect(formBox!.y + formBox!.height).toBeLessThanOrEqual(columnBox!.y + columnBox!.height + 1);
-  await page.screenshot({ path: `.tmp-monthly-full-${testInfo.project.name}.png` });
-  await picker.screenshot({ path: `.tmp-monthly-${testInfo.project.name}.png` });
+  await page.screenshot({ path: `test-results/monthly-full-${testInfo.project.name}.png` });
+  await picker.screenshot({ path: `test-results/monthly-${testInfo.project.name}.png` });
   await page.getByRole("button", { name: /^Add task to/ }).first().click();
   const details = page.getByRole("complementary", { name: "Task details", exact: true });
   if (!(await details.isVisible())) await page.getByText("Monthly dates verification", { exact: true }).first().click();

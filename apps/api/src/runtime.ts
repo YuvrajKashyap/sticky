@@ -59,6 +59,7 @@ export async function authenticateRequest(request: Request, requestId: string): 
     scopes: new Set<StickyScope>([
       "tasks:read", "tasks:write", "tasks:destructive",
       "calendar:read", "calendar:write", "calendar:destructive",
+      "google:read", "google:write", "google:destructive",
       "integrations:read", "integrations:write", "credentials:manage",
     ]),
     requestId,

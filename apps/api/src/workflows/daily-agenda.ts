@@ -2,7 +2,10 @@ import { createHook, sleep } from "workflow";
 import { getRuntime } from "../runtime";
 import { dailyAgendaScheduleFromRow, deliverDailyAgenda } from "../services/daily-agenda";
 
-export async function dailyAgendaWorkflow(userId: string, scheduleVersion: number) {
+/** How long after its set time a replacement run may still send today's agenda. */
+const CATCH_UP_MS = 60 * 60_000;
+
+export async function dailyAgendaWorkflow(userId: string, scheduleVersion: number, catchUp = false) {
   "use workflow";
   console.info("[dailyAgendaWorkflow] START", { userId, scheduleVersion });
 
@@ -15,8 +18,8 @@ export async function dailyAgendaWorkflow(userId: string, scheduleVersion: numbe
     return { scheduled: false, duplicateOf: conflict.runId };
   }
 
-  for (;;) {
-    const schedule = await readScheduleStep(userId, scheduleVersion);
+  for (let first = true; ; first = false) {
+    const schedule = await readScheduleStep(userId, scheduleVersion, catchUp && first);
     if (!schedule) {
       console.info("[dailyAgendaWorkflow] STOP", { userId, scheduleVersion, reason: "disabled_or_obsolete" });
       return { scheduled: false, reason: "disabled_or_obsolete" };
@@ -24,7 +27,14 @@ export async function dailyAgendaWorkflow(userId: string, scheduleVersion: numbe
 
     console.info("[dailyAgendaWorkflow] SLEEP", { userId, scheduleVersion, nextRunAt: schedule.nextRunAt });
     await sleep(new Date(schedule.nextRunAt));
-    const delivery = await deliverAgendaStep(userId, scheduleVersion, schedule.nextRunDate, schedule.timezone);
+    let delivery: { continue?: boolean; skipped?: string | null };
+    try {
+      delivery = await deliverAgendaStep(userId, scheduleVersion, schedule.nextRunDate, schedule.timezone);
+    } catch (error) {
+      // The step already retried. Losing one morning must not end every later one.
+      console.error("[dailyAgendaWorkflow] MISSED", { userId, scheduleVersion, date: schedule.nextRunDate, message: error instanceof Error ? error.message : "Unknown error" });
+      continue;
+    }
     if (delivery.continue === false) {
       console.info("[dailyAgendaWorkflow] STOP", { userId, scheduleVersion, reason: delivery.skipped ?? "obsolete" });
       return { scheduled: false, reason: delivery.skipped ?? "obsolete" };
@@ -32,7 +42,7 @@ export async function dailyAgendaWorkflow(userId: string, scheduleVersion: numbe
   }
 }
 
-async function readScheduleStep(userId: string, scheduleVersion: number) {
+async function readScheduleStep(userId: string, scheduleVersion: number, catchUp: boolean) {
   "use step";
   console.info("[readDailyAgendaSchedule] START", { userId, scheduleVersion });
   const { data, error } = await getRuntime().db.from("user_preferences")
@@ -47,7 +57,8 @@ async function readScheduleStep(userId: string, scheduleVersion: number) {
     console.info("[readDailyAgendaSchedule] DONE", { userId, scheduleVersion, active: false });
     return null;
   }
-  const schedule = dailyAgendaScheduleFromRow(data);
+  // Today's delivery key prevents a second message when it was already sent.
+  const schedule = dailyAgendaScheduleFromRow(data, new Date(Date.now() - (catchUp ? CATCH_UP_MS : 0)));
   console.info("[readDailyAgendaSchedule] DONE", { userId, scheduleVersion, active: true, nextRunAt: schedule.nextRunAt });
   return schedule;
 }

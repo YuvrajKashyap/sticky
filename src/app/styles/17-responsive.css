@@ -1,0 +1,227 @@
+/* ----------------------------------------------------------------------
+   17 · Responsive
+   ---------------------------------------------------------------------- */
+
+@media (max-width: 1280px) {
+  .sticky-app {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .details-panel {
+    position: fixed;
+    top: var(--toolbar-clearance);
+    right: 0;
+    bottom: 0;
+    border-top: 1px solid var(--line);
+    border-top-left-radius: var(--radius-l);
+    width: min(400px, calc(92 * var(--vw)));
+    box-shadow: var(--shadow-float);
+    transform: translateX(calc(100% + 30px));
+    transition: transform 0.34s var(--ease-out);
+  }
+
+  .details-open .details-panel {
+    transform: translateX(0);
+  }
+
+  .details-panel.empty-details {
+    visibility: hidden;
+  }
+
+  .details-open .details-panel.empty-details {
+    visibility: visible;
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 860px) {
+  .sticky-app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: calc(100 * var(--vh));
+    overflow: hidden;
+  }
+
+  .list-rail {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+  }
+
+  .brand-block h1 {
+    display: none;
+  }
+
+  .rail-menu-button,
+  .rail-section-heading,
+  .archived-list-stack,
+  .archived-heading,
+  .list-tab-actions {
+    display: none;
+  }
+
+  .new-list-button {
+    flex: none;
+    padding: 9px 13px;
+    font-size: 0.84rem;
+  }
+
+  .rail-primary-nav {
+    flex: none;
+  }
+
+  .rail-primary-nav button {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .list-stack {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow: visible;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+
+  .list-tab-wrap {
+    flex: none;
+  }
+
+  .list-tab {
+    padding: 7px 11px;
+    white-space: nowrap;
+  }
+
+  .list-tab .drag-handle {
+    display: none;
+  }
+
+  .workspace-topbar {
+    z-index: 45;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-top: 14px;
+  }
+
+  .workspace-tools {
+    align-self: stretch;
+    justify-content: flex-end;
+  }
+
+  .workspace-tools.search-expanded {
+    flex-wrap: wrap;
+  }
+
+  .workspace-tools.search-expanded .workspace-find-anchor {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .workspace-find-control.expanded {
+    width: 100%;
+    flex: 1 0 auto;
+  }
+
+  /* Lists become full-width pages you swipe through sideways; each page
+     keeps its own vertical task scroll, mirroring a desktop column. The
+     neighbours peek in from both edges, scaled back and dimmed by
+     --page-depth (0 = front page, 1 = a page away), painted per frame from
+     the scroll position so the deck feels physical while you drag it. */
+  .board-scroll {
+    align-items: stretch;
+    gap: 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 14px 90px;
+  }
+
+  .board-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .board-column {
+    flex: 0 0 calc(100% - 60px);
+    width: auto;
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+    scroll-snap-align: center;
+    scroll-snap-stop: always;
+    transform: scale(calc(1 - var(--page-depth, 0) * 0.07));
+    opacity: calc(1 - var(--page-depth, 0) * 0.42);
+    transform-origin: center;
+  }
+
+  /* Horizontal swipes must reach the carousel, so the header pans instead
+     of arming the column drag; list reorder stays a desktop gesture. */
+  .board-column .column-header {
+    touch-action: pan-x;
+  }
+
+  .task-actions {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* The toolbar is a dock at the bottom here, so the sheet gets the full height. */
+  .details-panel {
+    top: 0;
+    z-index: 58;
+    border-top-left-radius: 0;
+    width: calc(100 * var(--vw));
+  }
+
+  /* Inside the fixed-height stage the calendar scrolls itself; scroll
+     padding keeps programmatic scrolls clear of the floating dock. */
+  .calendar-view {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+    scroll-padding-bottom: calc(var(--dock-h, 56px) + var(--safe-b, 0px) + 24px);
+    padding-bottom: calc(var(--dock-h, 56px) + var(--safe-b, 0px) + 24px);
+  }
+
+  .calendar-view::-webkit-scrollbar {
+    display: none;
+  }
+
+  .calendar-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .calendar-grid {
+    grid-auto-rows: minmax(64px, auto);
+  }
+
+  .calendar-cell-tasks .calendar-task-title {
+    display: none;
+  }
+
+  .calendar-week-view {
+    grid-template-columns: 1fr;
+  }
+
+  .save-status-label {
+    display: none;
+  }
+
+  .save-status-short {
+    display: inline;
+  }
+
+  .dialog-backdrop {
+    padding: calc(4 * var(--vh)) 12px 12px;
+  }
+}

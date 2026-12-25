@@ -73,6 +73,7 @@ function nextWeekdayKey(day: number) {
 }
 
 function shortDateLabel(dateKey: string) {
+  if (dateKey === localDateKey(1)) return "Tomorrow";
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
@@ -91,7 +92,10 @@ test("connected settings and task reminders stay integrated with the workspace",
   await page.getByRole("button", { name: "Open notifications" }).click();
   const connections = page.getByRole("dialog", { name: "Connections and notifications" });
   await expect(connections).toBeVisible();
-  await expect(connections.getByText("Google Tasks")).toHaveCount(0);
+  await expect(connections.getByText("Google Tasks", { exact: true })).toHaveCount(0);
+  const googleAccess = connections.getByRole("checkbox", { name: "Also allow Google Tasks and Calendar" });
+  await expect(googleAccess).toHaveCount(3);
+  for (const choice of await googleAccess.all()) await expect(choice).not.toBeChecked();
   await expect(connections.getByText("Poke", { exact: true })).toBeVisible();
   await expect(connections.getByRole("button", { name: "Create private connection" })).toBeVisible();
   await expect(connections.getByText("Codex", { exact: true })).toBeVisible();
@@ -112,8 +116,9 @@ test("connected settings and task reminders stay integrated with the workspace",
   const firstTask = page.locator("[data-task-id]").first();
   await firstTask.click();
   await expect(page.getByRole("region", { name: "Task reminders" })).toBeVisible();
+  await page.getByRole("button", { name: /^Reminder:/ }).click();
   await expect(page.getByText(/Poke stays off until you choose a reminder/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Off", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "At time" })).toBeVisible();
   await expect(page.getByRole("button", { name: "10 min" })).toBeVisible();
   await expect(page.getByRole("button", { name: "30 min" })).toBeVisible();
@@ -365,11 +370,11 @@ test.describe("Sticky workspace", () => {
     });
   });
 
-  test("list editor overlays the full workspace while creating or renaming lists", async ({ page }) => {
+  test("list editor overlays the full workspace while creating or renaming lists", async ({ page }, testInfo) => {
     await expectNoConsoleErrors(page, async () => {
       await expect(page.locator(".sticky-app")).toBeVisible();
 
-      await page.getByRole("button", { name: "New list" }).click();
+      await page.getByRole("button", { name: testInfo.project.name === "mobile" ? "Add list" : "New list", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "New list" })).toBeVisible();
       await expectDialogBackdropCoversViewport(page);
       await page.getByRole("button", { name: "Close list editor" }).click();
@@ -572,8 +577,8 @@ test.describe("Sticky workspace", () => {
 
       const todayTasks = calendar.locator(".calendar-cell.today .calendar-task");
       await expect(todayTasks).toHaveCount(2);
-      await expect(todayTasks.nth(0)).toContainText("Clear the capture tray");
-      await expect(todayTasks.nth(1)).toContainText("Daily planning pass");
+      await expect(todayTasks.nth(0)).toContainText("Daily planning pass");
+      await expect(todayTasks.nth(1)).toContainText("Clear the capture tray");
 
       if (testInfo.project.name === "mobile") {
         await expect
@@ -664,11 +669,11 @@ test.describe("Sticky workspace", () => {
 
     await expectNoConsoleErrors(page, async () => {
       const createList = async (name: string) => {
-        await page.getByRole("button", { name: "New list" }).click();
+        await page.getByRole("button", { name: "New list", exact: true }).click();
         await page.getByRole("dialog", { name: "New list" }).getByRole("textbox", { name: "Name" }).fill(name);
         await page.getByRole("button", { name: "Save list" }).click();
         await expect(page.getByRole("dialog", { name: "New list" })).toHaveCount(0);
-        await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+        await expect(page.locator(".board-column").getByRole("heading", { name, exact: true })).toBeVisible();
       };
 
       await createList("Empty Length A");
@@ -733,7 +738,7 @@ test.describe("Sticky workspace", () => {
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
       await expect(page.locator(".list-tab.active")).toHaveCount(1);
       await expect(page.locator(".board-column.active")).toHaveCount(1);
-      await expect(page.getByRole("button", { name: "Current task view: All, 6 tasks" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Current task view: All, 4 tasks" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: Today, 1 task" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: All today, 2 tasks" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: Scheduled, 2 tasks" })).toBeVisible();
@@ -822,7 +827,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await expect(page.locator(".list-tab.active")).toHaveCount(0);
       await expect(page.locator(".board-column.active")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Current task view: All, 32 tasks" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Current task view: All, 30 tasks" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: Today, 1 task" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: All today, 2 tasks" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Show task view: Scheduled, 2 tasks" })).toBeVisible();
@@ -988,13 +993,13 @@ test.describe("Sticky workspace", () => {
 
   test("desktop workflow covers lists, tasks, subtasks, due dates, recurrence, completed pile, and persistence", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "full workflow runs in the desktop project");
-    test.setTimeout(300_000);
+    test.setTimeout(120_000);
 
     await expectNoConsoleErrors(page, async () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await expect(page.getByRole("heading", { name: "All tasks" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expect(page.locator(".list-tab.active")).toHaveCount(0);
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
       await expect(
@@ -1002,7 +1007,7 @@ test.describe("Sticky workspace", () => {
           name: "Open list reminders, 4 active tasks, 8 completed tasks, shown on All tasks, current list",
         }),
       ).toBeVisible();
-      await expect(page.getByRole("button", { name: "Current task view: All, 6 tasks" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Current task view: All, 4 tasks" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Current task sort: Custom order" })).toBeVisible();
       await expectSingleLine(page.locator(".workspace-title h2"));
       await expectNoHorizontalOverflow(page);
@@ -1029,13 +1034,15 @@ test.describe("Sticky workspace", () => {
       await page.keyboard.press("Escape");
       await expect(commandDialog).toHaveCount(0);
       await expect(commandTrigger).toHaveAttribute("aria-expanded", "false");
-      await expect(commandTrigger).toBeFocused();
+      // Focus goes back to where it was, not to a button.
+      await expect(page.getByLabel("Quick add task")).toBeFocused();
       await page.keyboard.press("Control+K");
       await expect(commandSearch).toHaveValue("");
       await page.keyboard.press("Escape");
-      await expect(commandTrigger).toBeFocused();
+      // Focus goes back to where it was, not to a button.
+      await expect(page.getByLabel("Quick add task")).toBeFocused();
 
-      const newListButton = page.getByRole("button", { name: "New list" });
+      const newListButton = page.getByRole("button", { name: "New list", exact: true });
       await newListButton.click();
       const newListDialog = page.getByRole("dialog", { name: "New list" });
       await expect(newListDialog).toBeVisible();
@@ -1054,7 +1061,7 @@ test.describe("Sticky workspace", () => {
       await newListName.fill("Verification");
       await page.getByText("Sky", { exact: true }).click();
       await page.getByRole("button", { name: "Save list" }).click();
-      await expect(page.getByRole("heading", { name: "Verification" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Verification", exact: true })).toBeVisible();
       await expect(
         page.getByRole("button", {
           name: "Open list Verification, 0 active tasks, 0 completed tasks, shown on All tasks, current list",
@@ -1067,7 +1074,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.getByRole("dialog", { name: "Rename list" })).toBeVisible();
       await page.getByRole("textbox", { name: "Name" }).fill("Verification Prime");
       await page.getByRole("button", { name: "Save list" }).click();
-      await expect(page.getByRole("heading", { name: "Verification Prime" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Verification Prime", exact: true })).toBeVisible();
       await expect(
         page.getByRole("button", {
           name: "Open list Verification Prime, 0 active tasks, 0 completed tasks, shown on All tasks, current list",
@@ -1075,11 +1082,11 @@ test.describe("Sticky workspace", () => {
       ).toBeVisible();
       await expect(page.getByRole("button", { name: "Rename current list Verification Prime" })).toBeFocused();
 
-      await page.getByRole("button", { name: "New list" }).click();
+      await page.getByRole("button", { name: "New list", exact: true }).click();
       await page.getByRole("textbox", { name: "Name" }).fill("Move Target");
       await page.getByText("Mint", { exact: true }).click();
       await page.getByRole("button", { name: "Save list" }).click();
-      await expect(page.getByRole("heading", { name: "Move Target" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Move Target", exact: true })).toBeVisible();
       const moveTargetTab = page.locator(".list-tab-wrap", { hasText: "Move Target" });
       await expect(
         moveTargetTab.getByRole("button", { name: "Drag list named Move Target" }),
@@ -1093,7 +1100,7 @@ test.describe("Sticky workspace", () => {
       await page.keyboard.press("Control+K");
       await page.getByLabel("Search commands").fill("Verification Prime");
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("heading", { name: "Verification Prime" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Verification Prime", exact: true })).toBeVisible();
       await page.keyboard.press("Control+K");
       await page.getByLabel("Search commands").fill("search");
       await page.keyboard.press("Enter");
@@ -1251,19 +1258,21 @@ test.describe("Sticky workspace", () => {
       ).toBeVisible();
       const subtaskDueDate = editedSubtaskRow.getByLabel("Due date for subtask: Edited subtask");
       const parentDueDate = details.locator('input[aria-label="Due date"]');
-      await expect(parentDueDate).toHaveValue("");
+      // A new step starts on its task's date and leaves that date alone.
+      await expect(subtaskDueDate).toHaveValue(overdue);
+      await expect(parentDueDate).toHaveValue(overdue);
       await subtaskDueDate.fill("2035-10-15");
       await expect(subtaskDueDate).toHaveValue("2035-10-15");
-      await expect(parentDueDate).toHaveValue("");
+      await expect(parentDueDate).toHaveValue("2035-10-15");
       await parentDueDate.fill("2035-10-14");
-      await expect(parentDueDate).toHaveValue("");
+      await expect(parentDueDate).toHaveValue("2035-10-15");
       await expect(page.getByText("Task deadline stays after its steps")).toBeVisible();
       await parentDueDate.fill("2035-10-15");
       await expect(parentDueDate).toHaveValue("2035-10-15");
 
       await newSubtaskTitle.fill("Second subtask");
       await addSubtaskButton.click();
-      await expect(parentDueDate).toHaveValue("");
+      await expect(parentDueDate).toHaveValue("2035-10-15");
       const subtaskRows = details.locator(".subtask-row");
       await expect(
         subtaskRows.nth(0).getByRole("button", { name: /Move Edited subtask up/ }),
@@ -1338,10 +1347,13 @@ test.describe("Sticky workspace", () => {
       await expect(details.getByLabel("Repeating")).toBeChecked();
       await expect(details.getByText("Every week on Mon")).toBeVisible();
       await expect(details.getByText("Starts Jun 15, 2026 - Ends after 8 times")).toBeVisible();
-      await details.getByLabel("Pause repeat").check();
-      await expect(details.locator(".recurrence-preview strong")).toHaveText("Repeat paused");
-      await expect(page.locator(".task-card", { hasText: "Repeat without subtasks" })).toContainText("Repeat paused");
-      await details.getByLabel("Pause repeat").uncheck();
+      // Pausing moves the task out of the way; Resume brings it straight back.
+      await details.getByLabel("Pause repeat").click();
+      await expect(activeRegion.locator(".task-card", { hasText: "Repeat without subtasks" })).toHaveCount(0);
+      const pausedPile = page.getByRole("region", { name: "Move Target paused tasks" });
+      await pausedPile.getByRole("button", { name: /^Paused/ }).click();
+      await pausedPile.getByRole("button", { name: "Resume Repeat without subtasks" }).click();
+      await activeRegion.getByText("Repeat without subtasks").click();
       await expect(details.getByText("Every week on Mon")).toBeVisible();
 
       await details.getByRole("button", { name: "Complete Repeat without subtasks" }).click();
@@ -1404,7 +1416,7 @@ test.describe("Sticky workspace", () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expectMobileZoomAllowed(page);
       await expectSingleLine(page.locator(".workspace-title h2"));
       await expectNoHorizontalOverflow(page);
@@ -1457,7 +1469,7 @@ test.describe("Sticky workspace", () => {
       const closeDetails = mobileDetails.getByRole("button", { name: "Close details" });
       await closeDetails.scrollIntoViewIfNeeded();
       await closeDetails.click();
-      await expect(completionToast).toBeHidden({ timeout: 8_000 });
+      await expect(completionToast).toBeHidden({ timeout: 14_000 });
       const completedToggle = page.locator('button[aria-controls="completed-stickies-list"]');
       await expect(completedToggle).toHaveAttribute("aria-expanded", "false");
       await completedToggle.click();
@@ -1481,7 +1493,7 @@ test.describe("Sticky workspace", () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       const taskViews = page.locator(".task-filter-bar");
 
       await runCommand(page, "show today tasks");
@@ -1500,7 +1512,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await expect(page.getByRole("heading", { name: "All tasks", exact: true })).toBeVisible();
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expect(taskViews.getByRole("button", { name: "Current task view: Today, 1 task" })).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -1521,7 +1533,7 @@ test.describe("Sticky workspace", () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
 
       const scheduleDate = localDateKey(30);
       const laterDate = localDateKey(31);
@@ -1592,12 +1604,12 @@ test.describe("Sticky workspace", () => {
     await expectNoConsoleErrors(page, async () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
-      await page.getByRole("button", { name: "New list" }).click();
+      await page.getByRole("button", { name: "New list", exact: true }).click();
       await page.getByRole("textbox", { name: "Name" }).fill("Today reorder proof");
       await page.getByText("Sky", { exact: true }).click();
       await page.getByRole("button", { name: "Save list" }).click();
       await page.locator("button.list-tab", { hasText: "Today reorder proof" }).click();
-      await expect(page.getByRole("heading", { name: "Today reorder proof", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Today reorder proof", exact: true })).toBeVisible();
 
       const today = localDateKey();
       const tomorrow = localDateKey(1);
@@ -1702,7 +1714,7 @@ test.describe("Sticky workspace", () => {
       await quickAdd.fill("Click-away capture proof");
       await page.getByLabel("New task details").fill("Saved from the expanded composer");
       await expect(activeTasks.getByText("Click-away capture proof", { exact: true })).toHaveCount(0);
-      await page.getByRole("heading", { name: "All tasks", exact: true }).click();
+      await page.locator(".workspace-title h2").click();
 
       await expect(activeTasks.getByText("Click-away capture proof", { exact: true })).toHaveCount(1);
       await expect(
@@ -1724,7 +1736,7 @@ test.describe("Sticky workspace", () => {
       const activeTasks = page.getByRole("region", { name: "Active tasks" });
       const initialTaskCount = await activeTasks.locator("[data-task-id]").count();
       await quickAdd.fill("   ");
-      await page.getByRole("heading", { name: "All tasks", exact: true }).click();
+      await page.locator(".workspace-title h2").click();
 
       await expect(activeTasks.locator("[data-task-id]")).toHaveCount(initialTaskCount);
     });
@@ -1777,7 +1789,7 @@ test.describe("Sticky workspace", () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
 
       const completedToggle = page.locator('button[aria-controls="completed-stickies-list"]');
       await expect(completedToggle).toHaveAttribute("aria-expanded", "false");
@@ -1793,7 +1805,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await expect(page.getByRole("heading", { name: "All tasks", exact: true })).toBeVisible();
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expect(completedToggle).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#completed-stickies-list")).toBeVisible();
 
@@ -1807,7 +1819,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await expect(page.getByRole("heading", { name: "All tasks", exact: true })).toBeVisible();
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expect(completedToggle).toHaveAttribute("aria-expanded", "false");
       await expect(page.locator("#completed-stickies-list")).toHaveCount(0);
     });
@@ -1846,7 +1858,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
       const completedToggle = page.locator('button[aria-controls="completed-stickies-list"]');
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await completedToggle.click();
 
       const completedList = page.locator("#completed-stickies-list");
@@ -1875,14 +1887,14 @@ test.describe("Sticky workspace", () => {
     });
   });
 
-  test("search survives reload while list selection resets", async ({ page }, testInfo) => {
+  test("search clears on reload along with the list selection", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "user state persistence runs in the desktop project");
 
     await expectNoConsoleErrors(page, async () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "Next 3" }).click();
-      await expect(page.getByRole("heading", { name: "Next 3", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Next 3", exact: true })).toBeVisible();
 
       await page.getByLabel("Open workspace search").click();
       const searchInput = page.getByLabel("Find in workspace");
@@ -1895,8 +1907,8 @@ test.describe("Sticky workspace", () => {
       await expect(page.getByRole("heading", { name: "All tasks", exact: true })).toBeVisible();
       await expect(page.locator(".list-tab.active")).toHaveCount(0);
       await expect(page.locator(".board-column.active")).toHaveCount(0);
-      await expect(searchInput).toHaveValue("domain");
-      await expect(activeRegion.getByText("Prepare the Vercel domain checklist")).toBeVisible();
+      await expect(searchInput).toHaveValue("");
+      await expect(activeRegion.getByText("Clear the capture tray")).toBeVisible();
       await expect(page.locator("button.list-tab", { hasText: "Next 3" })).not.toHaveAccessibleName(
         /current list/,
       );
@@ -1910,7 +1922,7 @@ test.describe("Sticky workspace", () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
 
       const taskViews = page.locator(".task-filter-bar");
       const activeRegion = page.getByRole("region", { name: "Active tasks" });
@@ -2013,7 +2025,7 @@ test.describe("Sticky workspace", () => {
       await expect(activeRegion.getByText(overdueTitle)).toHaveCount(0);
 
       await runCommand(page, "show all tasks");
-      await expect(taskViews.getByRole("button", { name: "Current task view: All, 8 tasks" })).toHaveAttribute(
+      await expect(taskViews.getByRole("button", { name: "Current task view: All, 5 tasks" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
@@ -2143,14 +2155,14 @@ test.describe("Sticky workspace", () => {
     await expectNoConsoleErrors(page, async () => {
       await page.goto("/");
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
-      await page.getByRole("button", { name: "New list" }).click();
+      await page.getByRole("button", { name: "New list", exact: true }).click();
       await page.getByRole("textbox", { name: "Name" }).fill("Capture Target");
       await page.getByText("Mint", { exact: true }).click();
       await page.getByRole("button", { name: "Save list" }).click();
-      await expect(page.getByRole("heading", { name: "Capture Target" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Capture Target" })).toBeVisible();
 
       await page.locator("button.list-tab", { hasText: "reminders" }).click();
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await page.getByLabel("Open workspace search").click();
       await page.getByLabel("Find in workspace").fill("nothing matches this");
       await page.getByLabel("Quick add task").fill("Route me #capture-target tomorrow 9am");
@@ -2159,7 +2171,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".quick-schedule-preview")).toContainText("9:00 AM");
       await quickAddButton(page, "Capture Target").click();
 
-      await expect(page.getByRole("heading", { name: "Capture Target" })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "Capture Target" })).toBeVisible();
       await expect(page.getByLabel("Find in workspace")).toHaveValue("");
       const routedCard = page.locator(".task-card", { hasText: "Route me" });
       await expect(routedCard).toBeVisible();
@@ -2286,8 +2298,8 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".toast", { hasText: "Task duplicated" })).toBeVisible();
       await expect(details.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Reusable setup copy");
       await expect(details.getByRole("textbox", { name: "Details" })).toHaveValue("Keep the checklist and schedule.");
-      await expect(details.locator('input[aria-label="Due date"]')).toHaveValue("");
-      await expect(details.locator('input[aria-label="Due time"]')).toHaveValue("");
+      await expect(details.locator('input[aria-label="Due date"]')).toHaveValue(tomorrow);
+      await expect(details.locator('input[aria-label="Due time"]')).toHaveValue("09:00");
       await expect(details.locator(".subtask-row")).toHaveCount(2);
       await expect(details.locator(".subtask-check.done")).toHaveCount(0);
       await expect(details.locator(".subtask-title").first()).toHaveValue("First copied subtask");
@@ -2296,7 +2308,7 @@ test.describe("Sticky workspace", () => {
       await expect(page.locator(".save-status")).toContainText("Local demo saved");
       const copiedCard = page.locator(".task-card", { hasText: "Reusable setup copy" });
       await expect(copiedCard).toBeVisible();
-      await expect(copiedCard).not.toContainText(`${shortDateLabel(tomorrow)} at 9:00 AM`);
+      await expect(copiedCard).toContainText("Tomorrow at 9:00 AM");
 
       await copiedCard.click();
       await details.getByRole("button", { name: "Duplicate Reusable setup copy" }).click();
@@ -2646,7 +2658,7 @@ test.describe("Sticky workspace", () => {
 
     await expectNoConsoleErrors(page, async () => {
       await page.goto("/?intent=capture");
-      await expect(page.getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
+      await expect(page.locator(".board-column").getByRole("heading", { name: "reminders", exact: true })).toBeVisible();
       await expect(page.getByLabel("Quick add task")).toBeFocused();
 
       await page.goto("/?intent=search");

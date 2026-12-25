@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, CalendarDays, Check, Clock3, KeyRound, ListChecks, LoaderCircle, ShieldCheck } from "lucide-react";
+import { Bot, CalendarDays, Check, Clock3, Globe, KeyRound, ListChecks, LoaderCircle, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GateField } from "@/components/auth/GateField";
 import { createStickyPlatformClient } from "@/lib/sticky/api-client";
@@ -14,6 +14,13 @@ const labels: Record<string, string> = {
   "calendar:destructive": "Delete Sticky events when you instruct it",
 };
 
+// Ordered: each level needs the ones before it.
+const GOOGLE_LEVELS = [
+  { scope: "google:read", level: "read", label: "Read your Google Tasks and Google Calendar" },
+  { scope: "google:write", level: "write", label: "Create, edit, and complete items in Google" },
+  { scope: "google:destructive", level: "destructive", label: "Delete items from Google when you instruct it" },
+] as const;
+
 const SCOPE_GROUPS = [
   { key: "tasks", title: "Tasks", icon: ListChecks },
   { key: "calendar", title: "Calendar", icon: CalendarDays },
@@ -23,6 +30,7 @@ const LEVEL_LABELS: Record<string, string> = { read: "Read", write: "Write", des
 export default function ConnectChatGPT() {
   const [clientName, setClientName] = useState("MCP client");
   const [scopes, setScopes] = useState<string[] | null>(null);
+  const [googleAccess, setGoogleAccess] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -67,7 +75,11 @@ export default function ConnectChatGPT() {
       const query = new URLSearchParams(window.location.search);
       query.delete("auth_error");
       const result = await client.request<{ redirect: string }>("/api/oauth/consent", {
-        method: "POST", body: JSON.stringify({ query: query.toString(), approve }),
+        method: "POST", body: JSON.stringify({
+          query: query.toString(),
+          approve,
+          google: GOOGLE_LEVELS.slice(0, googleAccess).map((item) => item.scope),
+        }),
       });
       // The server validates this exact external OAuth callback before returning it.
       window.location.assign(result.redirect);
@@ -151,6 +163,26 @@ export default function ConnectChatGPT() {
                 ))}
               </ul>
             ) : null}
+            <fieldset className="consent-group consent-google" disabled={busy}>
+              <legend className="sr-only">Google permissions, optional</legend>
+              <h2>
+                <Globe size={15} aria-hidden="true" />
+                Google
+                <span className="consent-optional">Optional</span>
+              </h2>
+              <p>Off unless you turn it on. Google stays separate from Sticky and nothing is copied automatically.</p>
+              {GOOGLE_LEVELS.map((item, index) => (
+                <label key={item.scope} className={`consent-scope consent-choice level-${item.level}`}>
+                  <input
+                    type="checkbox"
+                    checked={googleAccess > index}
+                    onChange={(event) => setGoogleAccess(event.target.checked ? index + 1 : index)}
+                  />
+                  <span className="consent-level">{LEVEL_LABELS[item.level]}</span>
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </fieldset>
           </div>
         ) : !error ? (
           <p className="consent-status" role="status">

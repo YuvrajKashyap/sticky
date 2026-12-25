@@ -1,0 +1,797 @@
+/* ----------------------------------------------------------------------
+   15 · Access gate (sign-in) & route states
+   ---------------------------------------------------------------------- */
+
+.gate {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: calc(100 * var(--vh));
+  padding: clamp(20px, calc(4 * var(--vw)), 48px);
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.gate-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Stage: brand statement left, gate card right ------------------------- */
+
+.gate-stage {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(380px, 470px);
+  gap: clamp(32px, calc(6 * var(--vw)), 96px);
+  align-items: center;
+  width: min(1180px, 100%);
+}
+
+.gate-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.gate-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.gate-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+  animation: gate-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes gate-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.gate-tagline {
+  margin: 0;
+  min-height: 1.6em;
+  font-size: 1.12rem;
+  color: var(--ink-soft);
+}
+
+.gate-decrypt {
+  font-family: var(--font-mono);
+  font-size: 0.98rem;
+  letter-spacing: 0.08em;
+  color: var(--accent-ink);
+  text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.45);
+}
+
+.gate-readouts {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.45);
+}
+
+.gate-readouts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Leading tick marker instead of pill chips (house rule). */
+.gate-readouts li::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  margin-right: 6px;
+  background: linear-gradient(90deg, var(--accent), transparent);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.6);
+}
+
+.gate-readout-clock i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: gate-blink 1s steps(2, end) infinite;
+}
+
+@keyframes gate-blink {
+  50% { opacity: 0.2; }
+}
+
+/* Gate card: a chamfered glass keycard ------------------------------------ */
+
+.gate-card {
+  --chamfer: 22px;
+  --card-clip: polygon(
+    0 0,
+    calc(100% - var(--chamfer)) 0,
+    100% var(--chamfer),
+    100% 100%,
+    var(--chamfer) 100%,
+    0 calc(100% - var(--chamfer))
+  );
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+}
+
+/* Soft glow underlay: clip-path swallows box-shadow, so the halo lives here. */
+.gate-card-glow {
+  position: absolute;
+  inset: 12px -4px -18px;
+  border-radius: 30px;
+  background:
+    radial-gradient(60% 50% at 30% 0%, rgba(var(--accent-rgb), 0.28), transparent 70%),
+    radial-gradient(60% 50% at 80% 100%, rgba(106, 92, 255, 0.3), transparent 70%),
+    rgba(1, 3, 10, 0.85);
+  filter: blur(28px);
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.gate-card-frame {
+  position: relative;
+  padding: 1px;
+  clip-path: var(--card-clip);
+  background: linear-gradient(
+    160deg,
+    rgba(var(--accent-rgb), 0.7) 0%,
+    rgba(150, 180, 255, 0.18) 34%,
+    rgba(150, 180, 255, 0.14) 66%,
+    rgba(106, 92, 255, 0.55) 100%
+  );
+}
+
+.gate-card-inner {
+  --chamfer: 21px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 26px 18px;
+  clip-path: var(--card-clip);
+  background: linear-gradient(160deg, rgba(22, 30, 62, 0.8), rgba(9, 13, 30, 0.9));
+  backdrop-filter: blur(28px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.gate-card-glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+/* Header strip: gate id + live status lamp on a ticked rail --------------- */
+
+.gate-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  background:
+    repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px 9px) left bottom / 100% 3px no-repeat,
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.5), var(--line) 40%, transparent) left calc(100% - 3px) / 100% 1px no-repeat;
+}
+
+.gate-strip-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+}
+
+.gate-strip-id i {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+
+.gate-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-ink);
+  transition: color 300ms var(--ease-out);
+}
+
+.gate-lamp i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: gate-pulse 2.4s ease-in-out infinite;
+}
+
+.gate-lamp.is-sending { color: #ffe3a1; }
+.gate-lamp.is-sending i { background: var(--warning); box-shadow: 0 0 10px var(--warning); animation: gate-blink 0.7s steps(2, end) infinite; }
+.gate-lamp.is-sent { color: var(--success); }
+.gate-lamp.is-sent i { background: var(--success); box-shadow: 0 0 12px var(--success); animation: none; }
+.gate-lamp.is-error { color: var(--danger-ink); }
+.gate-lamp.is-error i { background: var(--danger); box-shadow: 0 0 10px var(--danger); animation: gate-blink 1s steps(2, end) infinite; }
+
+/* Title ------------------------------------------------------------------- */
+
+.gate-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gate-head h1 {
+  margin: 0;
+  font-size: 1.7rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.gate-head p {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--ink-soft);
+}
+
+/* Two doors on a numbered rail ------------------------------------------- */
+
+.gate-doors {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gate-doors::before {
+  content: "";
+  position: absolute;
+  top: 18px;
+  bottom: 18px;
+  left: 9px;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, var(--line-strong) 20%, var(--line-strong) 80%, transparent);
+}
+
+.gate-door-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.gate-door-index {
+  position: relative;
+  z-index: 1;
+  margin-top: 16px;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.08em;
+  color: var(--ink-faint);
+  background: rgba(9, 13, 30, 0.9);
+  padding: 2px 0;
+  transition: color 240ms var(--ease-out), text-shadow 240ms var(--ease-out);
+}
+
+.gate-door-row:hover .gate-door-index,
+.gate-door-row:focus-within .gate-door-index {
+  color: var(--accent-ink);
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.7);
+}
+
+.gate-door {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: rgba(9, 13, 30, 0.55);
+  color: var(--ink);
+  text-align: left;
+  overflow: hidden;
+  transition: border-color 240ms var(--ease-out), background-color 240ms var(--ease-out),
+    transform 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+
+/* Only the spotlight consumes these coordinates. Avoid invalidating the
+   entire form subtree on every pointer move. Older engines retain the
+   ordinary inherited-variable behavior and the same gradient. */
+@property --gate-pointer-x {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --gate-pointer-y {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+.gate-door::after {
+  --gate-pointer-x: inherit;
+  --gate-pointer-y: inherit;
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(220px circle at var(--gate-pointer-x, 50%) var(--gate-pointer-y, 50%), rgba(var(--accent-rgb), 0.14), transparent 70%);
+  opacity: 0;
+  transition: opacity 260ms var(--ease-out);
+}
+
+.gate-door:hover::after,
+.gate-door:focus-within::after {
+  opacity: 1;
+}
+
+.gate-door:hover,
+.gate-door:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow: 0 0 26px -8px rgba(var(--accent-rgb), 0.55);
+}
+
+.gate-door-google {
+  cursor: pointer;
+}
+
+.gate-door-google:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.gate-door-google:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+.gate-door-google:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.gate-door-link {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gate-door-top {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.gate-door-well {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--hud-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  transition: box-shadow 260ms var(--ease-out), transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.gate-door-google .gate-door-well {
+  background: #fff;
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.gate-door:hover .gate-door-well,
+.gate-door:focus-within .gate-door-well {
+  box-shadow: 0 0 20px -4px rgba(var(--accent-rgb), 0.8);
+  transform: translateY(-1px);
+}
+
+.gate-door-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gate-door-text strong {
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.gate-door-text small {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gate-door-meta {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  transition: color 240ms var(--ease-out), text-shadow 240ms var(--ease-out);
+}
+
+.gate-door:hover .gate-door-meta,
+.gate-door:focus-within .gate-door-meta,
+.gate-door-link.is-armed .gate-door-meta {
+  color: var(--accent-ink);
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.6);
+}
+
+.gate-door-arrow {
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.gate-door-google:hover:not(:disabled) .gate-door-arrow {
+  transform: translateX(4px);
+}
+
+/* Key slot: input and submit key fused into one instrument ---------------- */
+
+.gate-slot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(5, 7, 15, 0.72);
+  transition: border-color 220ms var(--ease-out), box-shadow 220ms var(--ease-out);
+}
+
+.gate-slot:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.6);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 26px -8px rgba(var(--accent-rgb), 0.7);
+}
+
+.gate-slot input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.98rem;
+  font-weight: 600;
+  caret-color: var(--accent);
+}
+
+.gate-slot input:focus {
+  outline: none;
+}
+
+.gate-slot input::placeholder {
+  color: var(--ink-faint);
+}
+
+.gate-slot input::selection {
+  background: rgba(var(--accent-rgb), 0.35);
+}
+
+.gate-slot-spine {
+  position: absolute;
+  left: 14px;
+  right: 60px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-deep));
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.7);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.gate-slot:focus-within .gate-slot-spine {
+  transform: scaleX(1);
+}
+
+.gate-key {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  margin: 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  background: var(--accent-soft-2);
+  color: var(--accent-ink);
+  cursor: pointer;
+  overflow: hidden;
+  transition: color 260ms var(--ease-out), border-color 260ms var(--ease-out), box-shadow 320ms var(--ease-out);
+}
+
+.gate-key-fill {
+  position: absolute;
+  left: var(--fx, 50%);
+  top: var(--fy, 50%);
+  width: 260%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.gate-key:hover:not(:disabled) .gate-key-fill,
+.gate-key:focus-visible .gate-key-fill {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.gate-key:hover:not(:disabled),
+.gate-key:focus-visible {
+  color: var(--on-accent);
+  border-color: transparent;
+  box-shadow: 0 0 30px -6px rgba(var(--accent-rgb), 0.95);
+  outline: none;
+}
+
+.gate-key:disabled {
+  cursor: progress;
+}
+
+/* Armed: a valid address is in the slot, the key breathes until pressed. */
+.gate-door-link.is-armed .gate-key {
+  border-color: rgba(var(--accent-rgb), 0.8);
+  animation: gate-key-armed 1.8s ease-in-out infinite;
+}
+
+@keyframes gate-key-armed {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.45), 0 0 18px -6px rgba(var(--accent-rgb), 0.8); }
+  50% { box-shadow: 0 0 0 6px rgba(var(--accent-rgb), 0), 0 0 26px -4px rgba(var(--accent-rgb), 1); }
+}
+
+.gate-key.is-sent {
+  border-color: rgba(60, 232, 168, 0.7);
+  color: var(--success);
+  animation: none;
+}
+
+.gate-key.is-sent .gate-key-fill {
+  background: linear-gradient(135deg, #7df5c9, #3ce8a8 45%, #1fb389);
+}
+
+.gate-key-glyph {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+}
+
+.gate-spinner {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Status + footer ---------------------------------------------------------- */
+
+.gate-status:empty {
+  display: none;
+}
+
+.notice {
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.notice.success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.notice.error {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.notice.warning {
+  background: var(--warning-soft);
+  color: var(--ink);
+}
+
+.gate-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  background: linear-gradient(90deg, transparent, var(--line) 30%, var(--line) 70%, transparent) top / 100% 1px no-repeat;
+}
+
+.gate-footnote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.gate-links {
+  display: flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.gate-links a {
+  display: inline-block;
+  color: var(--ink-soft);
+  text-decoration: none;
+  transition: color 200ms var(--ease-out), text-shadow 200ms var(--ease-out),
+    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.gate-links a + a::before {
+  content: "·";
+  margin: 0 10px;
+  color: var(--ink-faint);
+  text-shadow: none;
+}
+
+.gate-links a:hover,
+.gate-links a:focus-visible {
+  color: var(--accent-ink);
+  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.6);
+  transform: translateY(-2px);
+  outline: none;
+}
+
+/* Responsive ----------------------------------------------------------------- */
+
+@media (max-width: 960px) {
+  .gate-stage {
+    grid-template-columns: 1fr;
+    gap: 30px;
+    width: min(520px, 100%);
+  }
+
+  .gate-brand {
+    align-items: center;
+    text-align: center;
+  }
+
+  .gate-readouts {
+    align-items: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .gate { padding: 18px 14px; }
+  .gate-card-inner { padding: 16px 16px 14px; }
+  .gate-door-text small { display: none; }
+  .gate-door-meta { display: none; }
+  .gate-brand { gap: 12px; }
+  .gate-links a + a::before { margin: 0 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gate-eyebrow-dot,
+  .gate-readout-clock i,
+  .gate-lamp i,
+  .gate-door-link.is-armed .gate-key,
+  .gate-spinner {
+    animation: none;
+  }
+
+  .gate-key-fill,
+  .gate-slot-spine,
+  .gate-door-arrow,
+  .gate-links a {
+    transition: none;
+  }
+}
+
+/* Route states (loading / error / 404) */
+.route-state-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100 * var(--vh));
+  padding: 26px 18px;
+  background:
+    radial-gradient(46% 40% at 14% 0%, rgba(var(--accent-rgb), 0.14) 0%, transparent 65%),
+    radial-gradient(48% 42% at 88% 14%, rgba(122, 100, 255, 0.16) 0%, transparent 68%),
+    var(--canvas);
+}
+
+.route-state-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(430px, 100%);
+  padding: 34px 32px 28px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(26px) saturate(150%);
+  border: 1px solid var(--line);
+  box-shadow: var(--paper-ring), var(--shadow-float);
+}
+
+/* Route states (loading / error / 404) */
+.route-state-card {
+  align-items: center;
+  text-align: center;
+}
+
+.route-state-mark {
+  width: 34px;
+  height: 34px;
+}
+
+.state-link {
+  text-decoration: none;
+}

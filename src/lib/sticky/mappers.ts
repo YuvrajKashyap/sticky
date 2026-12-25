@@ -1,6 +1,7 @@
 import type { WorkspaceRecords } from "@sticky/data";
 import type {
   DbList,
+  DbPausedRoutine,
   DbRecurrenceRule,
   DbSubtask,
   DbTask,
@@ -8,6 +9,7 @@ import type {
   DbUserPreferences,
   DbUserState,
   StickyList,
+  StickyPausedRoutine,
   StickyPreferences,
   StickyRecurrenceRule,
   StickySubtask,
@@ -23,6 +25,7 @@ export function mapWorkspaceRecords(records: WorkspaceRecords): Omit<StickyWorks
     tasks: records.tasks.map((row) => mapTask(row as DbTask)),
     subtasks: records.subtasks.map((row) => mapSubtask(row as DbSubtask)),
     recurrenceRules: records.recurrenceRules.map((row) => mapRecurrenceRule(row as DbRecurrenceRule)),
+    pausedRoutines: records.pausedRoutines.map((row) => mapPausedRoutine(row as DbPausedRoutine)),
     preferences: mapPreferences(records.preferences as DbUserPreferences | null),
     userState: mapUserState(records.userState as DbUserState | null),
     history: records.history,
@@ -111,6 +114,17 @@ export function mapRecurrenceRule(row: DbRecurrenceRule): StickyRecurrenceRule {
     timezone: row.timezone,
     paused: row.paused,
     createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapPausedRoutine(row: DbPausedRoutine): StickyPausedRoutine {
+  return {
+    id: row.id,
+    listId: row.list_id,
+    title: row.title,
+    color: row.color,
+    frequency: row.frequency,
     updatedAt: row.updated_at,
   };
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { WorkspacePersistence, settleWorkspaceOperations } from "./workspace-persistence";
+import { describe, expect, it, vi } from "vitest";
+import { WorkspacePersistence, settleWorkspaceOperations, type StalledSave } from "./workspace-persistence";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -147,5 +147,54 @@ describe("workspace persistence", () => {
     await Promise.all([remove, undo]);
     expect(sent).toEqual(["delete", "undo"]);
     expect(state).toEqual(initial());
+  });
+});
+
+describe("writes that cannot reach the server", () => {
+  type Row = { id: string; title: string };
+  const offline = new Error("offline");
+
+  function setup() {
+    let state: { tasks: Row[] } = { tasks: [] };
+    let stalled: StalledSave | null = null;
+    const persistence = new WorkspacePersistence(() => state, (next) => { state = next; }, {
+      isRetryable: (error) => error === offline,
+      onStall: (next) => { stalled = next; },
+    });
+    const add = (row: Row, operation: (id: string) => Promise<unknown>) => {
+      const before = state;
+      state = { tasks: [...state.tasks, row] };
+      return persistence.save(before, operation);
+    };
+    return { persistence, add, titles: () => state.tasks.map((task) => task.title), stalled: () => stalled };
+  }
+
+  it("keeps the change on screen and saves it once with the same id after a retry", async () => {
+    const { persistence, add, titles, stalled } = setup();
+    const ids: string[] = [];
+    const saved = add({ id: "a", title: "Dishes" }, async (id) => {
+      ids.push(id);
+      if (ids.length === 1) throw offline;
+    });
+    const later = add({ id: "b", title: "Laundry" }, async () => undefined);
+    await vi.waitFor(() => expect(stalled()).not.toBeNull());
+    expect(titles()).toEqual(["Dishes", "Laundry"]);
+    expect(persistence.busy).toBe(true);
+    stalled()!.retry();
+    await Promise.all([saved, later]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(stalled()).toBeNull();
+    expect(titles()).toEqual(["Dishes", "Laundry"]);
+  });
+
+  it("removes only the discarded change", async () => {
+    const { add, titles, stalled } = setup();
+    const failed = add({ id: "a", title: "Dishes" }, async () => { throw offline; });
+    const later = add({ id: "b", title: "Laundry" }, async () => undefined);
+    await vi.waitFor(() => expect(stalled()).not.toBeNull());
+    stalled()!.discard();
+    await expect(failed).rejects.toBe(offline);
+    await later;
+    expect(titles()).toEqual(["Laundry"]);
   });
 });

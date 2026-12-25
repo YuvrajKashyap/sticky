@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./api";
+import { timeZoneSchema } from "./timezone";
 
 export const recurrenceFrequencySchema = z.enum(["daily", "weekly", "monthly", "yearly", "custom"]);
 export const recurrenceEndTypeSchema = z.enum(["never", "on_date", "after_count"]);
@@ -14,7 +15,7 @@ export const recurrenceScheduleSchema = z.object({
   endType: recurrenceEndTypeSchema.default("never"),
   endDate: z.iso.date().nullable().default(null),
   occurrenceCount: z.number().int().positive().nullable().default(null),
-  timezone: z.string().min(1).max(100).default("America/Chicago"),
+  timezone: timeZoneSchema.default("America/Chicago"),
   paused: z.boolean().default(false),
 }).superRefine((value, context) => {
   if (value.monthDays && new Set(value.monthDays).size !== value.monthDays.length) {

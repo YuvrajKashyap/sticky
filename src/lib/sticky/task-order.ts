@@ -127,3 +127,33 @@ export function reorderTasksWithinDueGroup<T extends OrderableTask>(
     relativeToTaskId,
   );
 }
+
+/**
+ * Puts `ids` back in an earlier order. Items that have since gone are skipped,
+ * and newer ones keep following the neighbour they come after now.
+ */
+export function orderLike(ids: string[], earlier: string[]) {
+  const present = new Set(ids);
+  const result = earlier.filter((id) => present.has(id));
+  const placed = new Set(result);
+  ids.forEach((id, index) => {
+    if (placed.has(id)) return;
+    result.splice(index === 0 ? 0 : result.indexOf(ids[index - 1]) + 1, 0, id);
+    placed.add(id);
+  });
+  return result;
+}
+
+/**
+ * The complete saved order after dropping `id` among the visible items. Hidden
+ * items (filtered out of view) stay beside the neighbours they had.
+ */
+export function placeAmongVisible(completeIds: string[], visibleIds: string[], id: string) {
+  const rest = completeIds.filter((item) => item !== id);
+  const saved = new Set(rest);
+  const index = visibleIds.indexOf(id);
+  const next = visibleIds.slice(index + 1).find((item) => saved.has(item));
+  const previous = visibleIds.slice(0, Math.max(0, index)).findLast((item) => saved.has(item));
+  const at = next !== undefined ? rest.indexOf(next) : previous !== undefined ? rest.indexOf(previous) + 1 : rest.length;
+  return [...rest.slice(0, at), id, ...rest.slice(at)];
+}

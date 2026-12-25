@@ -357,17 +357,16 @@ Inspiration:
 
 - **Google Tasks** for the primary interaction model: clean rows, soft dividers, simple completion circles, title-first hierarchy, collapsible completed pile, quick-add at the top.
 - **Trello** for list/card organization where it helps: clear lists, movable cards/tasks, drag-and-drop affordances.
-- **Custom Sticky theme** for premium visual identity: warm-neutral background, clean off-white task surfaces, one confident brand accent, refined typography, restrained shadows.
+- **Arc Aurora** for premium visual identity: a dark glass console with deep navy surfaces, soft aurora light, one confident brand accent, bright list colors, refined typography, and restrained glow.
 
 Locked frontend direction:
 
 - Sticky is a private Google Tasks x Trello-style task app. The UX should intentionally borrow Google Tasks' task-manager structure, fast task capture, simple hierarchy, completion model, and list behavior, while using Trello-inspired multi-list organization where helpful.
-- Sticky should not feel like a generic flat task dashboard or an experimental sticky-note toy. It should feel like a familiar production-grade task manager with custom premium visual skins.
-- The app supports independent appearance axes:
-  - Theme mode: Light / Dark
-  - Board style: Sticky pads / Wood board
-- The UX and behavior must stay constant across all themes/styles. The style picker changes presentation only, not app logic.
-- The four mockup images in the assets folder are the visual source of truth for the frontend direction. Implementation should recreate those mockups as closely as possible while preserving dynamic app behavior.
+- Sticky should not feel like a generic flat task dashboard or an experimental sticky-note toy. It should feel like a familiar production-grade task manager with a custom premium visual identity.
+- The app has one look, Arc Aurora, and it is dark only. Light mode, sticky pads, the wood board, and the style picker were removed; do not bring them back.
+- The running app and `src/app/styles/` are the visual source of truth. The mockups in `assets/` are history.
+- On phones, lists are a swipe carousel with pager dots and a strip of ghost chips. Keep that vocabulary.
+- Styles live in `src/app/styles/`, one file per area, imported in order by `src/app/globals.css`. The workspace lives in `src/components/sticky/workspace/`, and `StickyWorkspace.tsx` only wires those parts together.
 
 Do not make:
 
@@ -383,7 +382,7 @@ The first real screen after auth should be the app workspace, not a landing page
 
 Visual expectations:
 
-- custom color system rooted in a warm neutral canvas and one confident brand accent
+- custom color system rooted in a deep navy canvas and one confident brand accent
 - crisp typography with calm vertical rhythm
 - satisfying but quiet task completion (no confetti)
 - subtle drag feedback (lift + soft shadow, not bounce)

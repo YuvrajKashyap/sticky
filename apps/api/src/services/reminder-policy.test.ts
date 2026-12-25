@@ -2,7 +2,7 @@ import type { ActorContext, ReminderDto, TaskDto } from "@sticky/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { start } from "workflow/api";
 import { getRuntime } from "../runtime";
-import { reconcileTaskReminder, replaceTaskReminder } from "./reminder-policy";
+import { reconcileTaskReminder, replaceTaskReminder, syncTaskReminder } from "./reminder-policy";
 
 vi.mock("workflow/api", () => ({
   start: vi.fn(),
@@ -64,7 +64,7 @@ function runtime(options: { task?: TaskDto; scheduled?: ReminderDto[] } = {}) {
     getTask: vi.fn().mockResolvedValue(options.task ?? task),
     listScheduledReminders: vi.fn().mockResolvedValue(options.scheduled ?? []),
     cancelScheduledReminders: vi.fn().mockResolvedValue([]),
-    createReminder: vi.fn().mockResolvedValue(created),
+    replaceReminder: vi.fn().mockResolvedValue(created),
     rescheduleReminder: vi.fn().mockImplementation(async (
       _actor,
       id,
@@ -104,7 +104,7 @@ describe("opt-in agent reminder policy", () => {
 
     const result = await reconcileTaskReminder(actor, task.id);
 
-    expect(repository.createReminder).not.toHaveBeenCalled();
+    expect(repository.replaceReminder).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     expect(result).toMatchObject({ action: "disabled" });
   });
@@ -122,7 +122,7 @@ describe("opt-in agent reminder policy", () => {
 
     const result = await reconcileTaskReminder(actor, task.id);
 
-    expect(repository.createReminder).not.toHaveBeenCalled();
+    expect(repository.replaceReminder).not.toHaveBeenCalled();
     expect(repository.rescheduleReminder).toHaveBeenCalledWith(
       actor,
       custom.id,
@@ -142,13 +142,32 @@ describe("opt-in agent reminder policy", () => {
       channels: ["poke"],
     });
 
-    expect(repository.cancelScheduledReminders).toHaveBeenCalledWith(actor, task.id);
-    expect(repository.createReminder).toHaveBeenCalledWith(
+    expect(repository.replaceReminder).toHaveBeenCalledWith(
       actor,
       task.id,
       { kind: "relative", relativeMinutes: 30, channels: ["poke"] },
       new Date("2099-07-30T16:30:00.000Z"),
     );
+  });
+
+  it("keeps the saved reminder when its workflow cannot start", async () => {
+    runtime();
+    vi.mocked(start).mockRejectedValueOnce(new Error("Workflow service unavailable"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(replaceTaskReminder(actor, task.id, { kind: "relative", relativeMinutes: 30, channels: ["poke"] }))
+      .resolves.toBeDefined();
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("does not fail an already saved task change when its reminder cannot be updated", async () => {
+    const { repository } = runtime();
+    repository.getTask.mockRejectedValue(new Error("Connection lost"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(syncTaskReminder(actor, task.id)).resolves.toEqual({ action: "deferred" });
+    log.mockRestore();
   });
 
   it("supports an explicit Poke reminder at the task due time", async () => {
@@ -160,7 +179,7 @@ describe("opt-in agent reminder policy", () => {
       channels: ["poke"],
     });
 
-    expect(repository.createReminder).toHaveBeenCalledWith(
+    expect(repository.replaceReminder).toHaveBeenCalledWith(
       actor,
       task.id,
       { kind: "relative", relativeMinutes: 0, channels: ["poke"] },

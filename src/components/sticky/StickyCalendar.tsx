@@ -1,20 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   addDays,
   addMonths,
   addWeeks,
-  differenceInCalendarDays,
   eachDayOfInterval,
   format,
   isSameDay,
   isSameMonth,
   isSameYear,
-  isToday,
   startOfDay,
   startOfMonth,
   startOfWeek,
@@ -24,27 +21,50 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock3,
-  MapPin,
   Plus,
-  Repeat2,
-  Trash2,
-  X,
 } from "lucide-react";
 import { createStickyPlatformClient } from "@/lib/sticky/api-client";
-import { occurrenceStatus } from "@sticky/domain";
 import {
   deleteDemoEvent,
   getDemoEventsSnapshot,
   getServerEventsSnapshot,
   saveDemoEvent,
   subscribeDemoEvents,
-  type CalendarEventInput,
   type StickyCalendarEvent,
 } from "@/lib/sticky/calendar-events";
 import type { CalendarTaskItem as StickyTask } from "@/lib/sticky/task-filter";
-import type { AppMode, StickyColor, StickyList } from "@/types/sticky";
-import { springs } from "./motion";
+import type { AppMode, StickyList } from "@/types/sticky";
+import {
+  UNTIMED_MINUTES,
+  buildOccurrences,
+  bySchedule,
+  clockLabel,
+  dayKey,
+  draftFromEvent,
+  draftToInput,
+  newEventDraft,
+  occurrenceTime,
+  timeMinutes,
+  type EventDraft,
+} from "@/lib/sticky/calendar-schedule";
+import { CalendarAgenda } from "./calendar/CalendarAgenda";
+import { EventEditor } from "./calendar/EventEditor";
+import { MiniMonth } from "./calendar/MiniMonth";
+import {
+  EASE,
+  HOUR_PX,
+  Segmented,
+  WEEKDAYS,
+  contentSummary,
+  durationLabel,
+  eventClass,
+  formattedTime,
+  taskStateClass,
+  useCalendarReducedMotion,
+  type CalendarContent,
+  type SegmentOption,
+} from "./calendar/shared";
+import { TimeGrid } from "./calendar/TimeGrid";
 
 /* ------------------------------------------------------------------------
    Types
@@ -62,36 +82,6 @@ type StickyCalendarProps = {
 };
 
 type CalendarViewMode = "month" | "week" | "day";
-type CalendarContent = "both" | "events" | "tasks";
-
-type EventDraft = {
-  id: string | null;
-  timezone: string;
-  repeating: boolean;
-  version: number | null;
-  title: string;
-  details: string;
-  location: string;
-  date: string;
-  endDate: string;
-  startTime: string;
-  endTime: string;
-  allDay: boolean;
-  color: StickyColor | null;
-  status: StickyCalendarEvent["status"];
-  transparency: StickyCalendarEvent["transparency"];
-};
-
-/** One event's presence on one calendar day. */
-type Occurrence = {
-  event: StickyCalendarEvent;
-  startMin: number;
-  endMin: number;
-  isStart: boolean;
-  isEnd: boolean;
-};
-
-type PlacedOccurrence = Occurrence & { column: number; columns: number };
 
 /* ------------------------------------------------------------------------
    Constants + helpers
@@ -99,32 +89,13 @@ type PlacedOccurrence = Occurrence & { column: number; columns: number };
 
 const CONTENT_KEY = "sticky-calendar-content";
 const VIEW_MODE_KEY = "sticky-calendar-view-mode";
-const HOUR_PX = 56;
 const FIRST_VISIBLE_HOUR = 7;
 const MONTH_CELL_CAP = 5;
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const EASE = [0.16, 1, 0.3, 1] as const;
-
-const subscribeHydration = () => () => {};
-const clientHydrated = () => true;
-const serverHydrated = () => false;
-
-function useCalendarReducedMotion() {
-  const preference = useReducedMotion();
-  const hydrated = useSyncExternalStore(subscribeHydration, clientHydrated, serverHydrated);
-  // The server cannot read the OS preference. Keep the initial HTML visible
-  // and identical during hydration, then respect the preference for later motion.
-  return !hydrated || Boolean(preference);
-}
 
 const VIEW_MODES: Array<{ label: string; value: CalendarViewMode }> = [
   { label: "Month", value: "month" },
   { label: "Week", value: "week" },
   { label: "Day", value: "day" },
-];
-
-const EVENT_COLORS: StickyColor[] = [
-  "sky", "azure", "violet", "magenta", "rose", "coral", "ember", "sun", "lime", "mint", "teal", "ink",
 ];
 
 function readCalendarViewMode(): CalendarViewMode {
@@ -150,243 +121,10 @@ function subscribeCalendarContent(onChange: () => void) {
   return () => window.removeEventListener("storage", onChange);
 }
 
-function plural(count: number, word: string) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
-function contentSummary(content: CalendarContent, events: number, tasks: number) {
-  return [content !== "tasks" ? plural(events, "event") : null, content !== "events" ? plural(tasks, "task") : null]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-function emptyContent(content: CalendarContent) {
-  return content === "events" ? "No events" : content === "tasks" ? "No tasks due" : "Nothing planned";
-}
-
-function dayKey(date: Date) {
-  return format(date, "yyyy-MM-dd");
-}
-
-function clockLabel(minutes: number) {
-  const hours = Math.floor(minutes / 60) % 24;
-  const mins = minutes % 60;
-  return format(new Date(2000, 0, 1, hours, mins), mins ? "h:mm a" : "h a");
-}
-
-function formattedTime(value: string | null) {
-  if (!value) return null;
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return value;
-  return format(new Date(2000, 0, 1, hours, minutes), "h:mm a");
-}
-
-function taskMinutes(task: StickyTask): number | null {
-  if (!task.dueTime) return null;
-  const [hours, minutes] = task.dueTime.split(":").map(Number);
-  return Number.isFinite(hours) && Number.isFinite(minutes) ? hours * 60 + minutes : null;
-}
-
-function durationLabel(minutes: number) {
-  if (minutes >= 1440) return "All day";
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  if (!hours) return `${mins}m`;
-  return mins ? `${hours}h ${mins}m` : `${hours}h`;
-}
-
-function bySchedule(a: StickyTask, b: StickyTask) {
-  return (a.dueTime ?? "23:59").localeCompare(b.dueTime ?? "23:59") || a.title.localeCompare(b.title);
-}
-
-/**
- * Calendar task order: one-off tasks first by schedule; repeating tasks trail
- * and rank by their list's position on the dashboard, then by schedule.
- */
-function byCalendarPriority(recurringTaskIds: ReadonlySet<string>, listRank: Map<string, number>, a: StickyTask, b: StickyTask) {
-  const aRepeats = recurringTaskIds.has(a.id);
-  const bRepeats = recurringTaskIds.has(b.id);
-  if (aRepeats !== bRepeats) return Number(aRepeats) - Number(bRepeats);
-  if (aRepeats) {
-    const rank = (listRank.get(a.listId) ?? Number.MAX_SAFE_INTEGER) - (listRank.get(b.listId) ?? Number.MAX_SAFE_INTEGER);
-    if (rank) return rank;
-  }
-  return bySchedule(a, b);
-}
-
 function weekTitle(start: Date, end: Date) {
   if (isSameMonth(start, end)) return `${format(start, "MMM d")} – ${format(end, "d, yyyy")}`;
   if (isSameYear(start, end)) return `${format(start, "MMM d")} – ${format(end, "MMM d, yyyy")}`;
   return `${format(start, "MMM d, yyyy")} – ${format(end, "MMM d, yyyy")}`;
-}
-
-function taskStateClass(task: StickyTask, todayKey: string) {
-  const missed = task.routineId ? occurrenceStatus(task) === "not_completed" : !task.isCompleted && task.dueDate && task.dueDate < todayKey;
-  return `${task.isCompleted ? " completed" : ""}${
-    missed ? " overdue" : ""
-  }`;
-}
-
-function eventClass(event: StickyCalendarEvent) {
-  return `color-${event.color ?? "default"} is-${event.status}${event.transparency === "transparent" ? " is-free" : ""}`;
-}
-
-function occurrenceTime(occurrence: Occurrence) {
-  if (occurrence.event.allDay) return "All day";
-  return `${clockLabel(occurrence.startMin)} – ${clockLabel(occurrence.endMin)}`;
-}
-
-/**
- * Expand events onto the days they touch. Timed events are clamped to each
- * day's 24 hours; all-day events cover every date in their [start, end) range.
- */
-function buildOccurrences(events: StickyCalendarEvent[]) {
-  const byDay = new Map<string, Occurrence[]>();
-  const push = (key: string, occurrence: Occurrence) => {
-    byDay.set(key, [...(byDay.get(key) ?? []), occurrence]);
-  };
-
-  for (const event of events) {
-    if (event.allDay) {
-      if (!event.startDate) continue;
-      const start = new Date(`${event.startDate}T12:00:00`);
-      const exclusiveEnd = new Date(`${event.endDate ?? event.startDate}T12:00:00`);
-      const total = Math.max(1, differenceInCalendarDays(exclusiveEnd, start));
-      for (let offset = 0; offset < total; offset += 1) {
-        push(dayKey(addDays(start, offset)), {
-          event,
-          startMin: 0,
-          endMin: 1440,
-          isStart: offset === 0,
-          isEnd: offset === total - 1,
-        });
-      }
-      continue;
-    }
-
-    if (!event.startAt || !event.endAt) continue;
-    const start = new Date(event.startAt);
-    const end = new Date(event.endAt);
-    const total = Math.max(1, differenceInCalendarDays(startOfDay(end), startOfDay(start)) + 1);
-    for (let offset = 0; offset < total; offset += 1) {
-      const day = startOfDay(addDays(start, offset));
-      const dayStart = offset === 0 ? start.getHours() * 60 + start.getMinutes() : 0;
-      const isLast = offset === total - 1;
-      const rawEnd = isLast ? end.getHours() * 60 + end.getMinutes() : 1440;
-      const dayEnd = isLast && rawEnd === 0 && total > 1 ? 1440 : rawEnd;
-      if (dayEnd <= dayStart && !(isLast && rawEnd === 0)) continue;
-      push(dayKey(day), {
-        event,
-        startMin: dayStart,
-        endMin: Math.max(dayEnd, dayStart + 15),
-        isStart: offset === 0,
-        isEnd: isLast,
-      });
-    }
-  }
-
-  byDay.forEach((list) =>
-    list.sort((a, b) => {
-      const allDay = Number(b.event.allDay) - Number(a.event.allDay);
-      return allDay || a.startMin - b.startMin || b.endMin - a.endMin || a.event.title.localeCompare(b.event.title);
-    }),
-  );
-  return byDay;
-}
-
-/** Side-by-side columns for overlapping timed events (greedy cluster packing). */
-function placeTimed(occurrences: Occurrence[]): PlacedOccurrence[] {
-  const timed = occurrences.filter((occurrence) => !occurrence.event.allDay);
-  const placed: PlacedOccurrence[] = [];
-  let cluster: PlacedOccurrence[] = [];
-  let clusterEnd = -1;
-  let columnEnds: number[] = [];
-
-  const flush = () => {
-    const columns = Math.max(1, columnEnds.length);
-    cluster.forEach((item) => {
-      item.columns = columns;
-    });
-    placed.push(...cluster);
-    cluster = [];
-    columnEnds = [];
-  };
-
-  for (const occurrence of timed) {
-    if (occurrence.startMin >= clusterEnd && cluster.length) flush();
-    let column = columnEnds.findIndex((end) => end <= occurrence.startMin);
-    if (column === -1) {
-      column = columnEnds.length;
-      columnEnds.push(occurrence.endMin);
-    } else {
-      columnEnds[column] = occurrence.endMin;
-    }
-    cluster.push({ ...occurrence, column, columns: 1 });
-    clusterEnd = Math.max(clusterEnd, occurrence.endMin);
-  }
-  if (cluster.length) flush();
-  return placed;
-}
-
-/* ------------------------------------------------------------------------
-   Small components
-   ------------------------------------------------------------------------ */
-
-type SegmentOption<T extends string> = { value: T; label: string; count?: number };
-
-/** Segmented control with a glowing pill that glides between options. */
-function Segmented<T extends string>({
-  id,
-  options,
-  value,
-  onChange,
-  label,
-  className,
-}: {
-  id: string;
-  options: SegmentOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
-  label: string;
-  className: string;
-}) {
-  const reduceMotion = useCalendarReducedMotion();
-  return (
-    <div className={`cal-segmented ${className}`} role="group" aria-label={label}>
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={active ? "active" : ""}
-            aria-pressed={active}
-            onClick={() => onChange(option.value)}
-          >
-            {active ? (
-              <motion.span
-                className="cal-segmented-pill"
-                layoutId={`${id}-pill`}
-                transition={reduceMotion ? { duration: 0 } : springs.snappy}
-                aria-hidden="true"
-              />
-            ) : null}
-            <span className="cal-segmented-label">
-              {option.label}
-              {option.count !== undefined ? <em>{option.count}</em> : null}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function EventStatusGlyph({ event }: { event: StickyCalendarEvent }) {
-  if (event.status === "tentative") return <span className="cal-event-flag">Tentative</span>;
-  if (event.status === "cancelled") return <span className="cal-event-flag">Cancelled</span>;
-  if (event.transparency === "transparent") return <span className="cal-event-flag">Free</span>;
-  return null;
 }
 
 /* ------------------------------------------------------------------------
@@ -398,7 +136,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
   const calendarRef = useRef<HTMLElement>(null);
   const timeGridRef = useRef<HTMLDivElement>(null);
   const linkedKey = useRef<string | null>(null);
-  const today = useMemo(() => new Date(), []);
+  const [today, setToday] = useState(() => new Date());
   const todayKey = dayKey(today);
 
   const savedViewMode = useSyncExternalStore(subscribeCalendarContent, readCalendarViewMode, () => initialViewMode ?? ("month" as const));
@@ -423,6 +161,9 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
   const [selectedDate, setSelectedDate] = useState(today);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const [eventMessage, setEventMessage] = useState<string | null>(null);
+  const [eventError, setEventError] = useState<string | null>(null);
+  // Browsing the mini month lasts until another day is selected.
+  const [browsed, setBrowsed] = useState<{ from: string; month: Date } | null>(null);
   const [nowMinutes, setNowMinutes] = useState<number | null>(null);
 
   const client = useMemo(() => (mode === "supabase" ? createStickyPlatformClient() : null), [mode]);
@@ -435,24 +176,42 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
   const weekDays = eachDayOfInterval({ start: weekStart, end: addDays(weekStart, 6) });
   const weekEnd = weekDays[6];
   const listById = useMemo(() => new Map(lists.map((list) => [list.id, list])), [lists]);
-  const listRank = useMemo(() => new Map(lists.map((list, index) => [list.id, index])), [lists]);
 
   const visibleStart = viewMode === "month" ? calendarStart : viewMode === "week" ? weekStart : startOfDay(selectedDate);
   const visibleEnd =
     viewMode === "month" ? addDays(calendarStart, 42) : viewMode === "week" ? addDays(weekStart, 7) : addDays(startOfDay(selectedDate), 1);
   const visibleRange = { from: visibleStart.toISOString(), to: visibleEnd.toISOString() };
 
-  // Live clock for the "now" line, updated each minute once mounted.
+  // Live clock for the "now" line. At midnight it also moves "today" forward,
+  // along with the selection when that was still resting on the old today.
+  const clockDay = useRef(todayKey);
   useEffect(() => {
+    let timer = 0;
     const tick = () => {
+      window.clearTimeout(timer);
       const now = new Date();
+      const previous = clockDay.current;
       setNowMinutes(now.getHours() * 60 + now.getMinutes());
+      if (dayKey(now) !== previous) {
+        clockDay.current = dayKey(now);
+        const follow = (date: Date) => (dayKey(date) === previous ? now : date);
+        setToday(now);
+        setSelectedDate(follow);
+        setAnchorDate(follow);
+      }
+      timer = window.setTimeout(tick, 60_050 - (now.getTime() % 60_000));
     };
-    const first = window.setTimeout(tick, 0);
-    const timer = window.setInterval(tick, 60_000);
+    // Timers pause while the laptop sleeps or the tab is hidden.
+    const wake = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    timer = window.setTimeout(tick, 0);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
     return () => {
-      window.clearTimeout(first);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
     };
   }, []);
 
@@ -473,31 +232,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
 
   const saveEvent = useMutation({
     mutationFn: async (draft: EventDraft) => {
-      const schedule: CalendarEventInput = draft.allDay
-        ? {
-            allDay: true,
-            startDate: draft.date,
-            endDate: draft.endDate > draft.date ? draft.endDate : dayKey(addDays(new Date(`${draft.date}T12:00:00`), 1)),
-            title: draft.title,
-            details: draft.details,
-            location: draft.location,
-            timezone: draft.timezone,
-            status: draft.status,
-            transparency: draft.transparency,
-            color: draft.color,
-          }
-        : {
-            allDay: false,
-            startAt: fromZonedTime(`${draft.date}T${draft.startTime}:00`, draft.timezone).toISOString(),
-            endAt: fromZonedTime(`${draft.date}T${draft.endTime}:00`, draft.timezone).toISOString(),
-            title: draft.title,
-            details: draft.details,
-            location: draft.location,
-            timezone: draft.timezone,
-            status: draft.status,
-            transparency: draft.transparency,
-            color: draft.color,
-          };
+      const schedule = draftToInput(draft);
       if (!client) {
         saveDemoEvent(schedule, draft.id && draft.version ? { id: draft.id, version: draft.version } : undefined);
         return;
@@ -510,12 +245,13 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
       }
       return client.request("/api/v1/calendar-events", { method: "POST", body: JSON.stringify(schedule) });
     },
-    onSuccess: () => {
-      setEventDraft(null);
+    onMutate: () => setEventError(null),
+    onSuccess: (_result, draft) => {
+      setEventDraft((current) => (current?.id === draft.id ? null : current));
       setEventMessage("Event saved.");
       void queryClient.invalidateQueries({ queryKey: ["sticky-calendar-events"] });
     },
-    onError: (error) => setEventMessage(error.message),
+    onError: (error) => setEventError(error.message),
   });
 
   const deleteEvent = useMutation({
@@ -530,12 +266,13 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         body: JSON.stringify({ confirmation: { confirmed: true, summary: `delete ${draft.id}` } }),
       });
     },
-    onSuccess: () => {
-      setEventDraft(null);
+    onMutate: () => setEventError(null),
+    onSuccess: (_result, draft) => {
+      setEventDraft((current) => (current?.id === draft.id ? null : current));
       setEventMessage("Event deleted.");
       void queryClient.invalidateQueries({ queryKey: ["sticky-calendar-events"] });
     },
-    onError: (error) => setEventMessage(error.message),
+    onError: (error) => setEventError(error.message),
   });
 
   /* --- Derived data -------------------------------------------------------- */
@@ -566,11 +303,33 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
       const key = task.dueDate.slice(0, 10);
       grouped.set(key, [...(grouped.get(key) ?? []), task]);
     }
-    grouped.forEach((list) => list.sort((a, b) => byCalendarPriority(recurringTaskIds, listRank, a, b)));
+    grouped.forEach((list) =>
+      list.sort((a, b) =>
+        bySchedule({ minutes: timeMinutes(a.dueTime) ?? UNTIMED_MINUTES, title: a.title }, { minutes: timeMinutes(b.dueTime) ?? UNTIMED_MINUTES, title: b.title }),
+      ),
+    );
     return grouped;
-  }, [listRank, recurringTaskIds, visibleTasks]);
+  }, [visibleTasks]);
 
   const occurrencesByDate = useMemo(() => buildOccurrences(events), [events]);
+
+  // Day view only loads one day, so its mini month fetches its own dots.
+  const miniMonth = browsed?.from === dayKey(selectedDate) ? browsed.month : startOfMonth(selectedDate);
+  const miniStart = startOfWeek(miniMonth);
+  const miniRange = { from: miniStart.toISOString(), to: addDays(miniStart, 42).toISOString() };
+  const miniQuery = useQuery({
+    queryKey: ["sticky-calendar-events", miniRange.from, miniRange.to],
+    enabled: Boolean(client) && viewMode === "day" && showEvents,
+    queryFn: () =>
+      client!.request<{ events: StickyCalendarEvent[] }>(
+        `/api/v1/calendar-events?from=${encodeURIComponent(miniRange.from)}&to=${encodeURIComponent(miniRange.to)}`,
+      ),
+  });
+  const miniEvents = miniQuery.data?.events;
+  const miniOccurrences = useMemo(
+    () => (client && showEvents && miniEvents ? buildOccurrences(miniEvents) : occurrencesByDate),
+    [client, miniEvents, occurrencesByDate, showEvents],
+  );
 
   // Time grids open scrolled to the working day, not midnight.
   useEffect(() => {
@@ -620,7 +379,8 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tasks, viewMode, monthKey, weekStartKey, weekEndKey, selectedDateKey],
   );
-  const overdueCount = visibleTasks.filter((task) => task.routineId ? occurrenceStatus(task) === "not_completed" : Boolean(task.dueDate && task.dueDate < todayKey && !task.isCompleted)).length;
+  // A missed repeat stays in its history; it is not something still owed.
+  const overdueCount = visibleTasks.filter((task) => !task.routineId && !task.isCompleted && task.dueDate && task.dueDate < todayKey).length;
   const busyMinutes = useMemo(
     () =>
       [...occurrencesByDate].reduce(
@@ -651,7 +411,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         {format(selectedDate, "EEEE")} <em>{format(selectedDate, "MMM d")}</em>
       </>
     );
-  const periodLabel = viewMode === "month" ? "this month" : viewMode === "week" ? "this week" : "today";
+  const periodLabel = viewMode === "month" ? "this month" : viewMode === "week" ? "this week" : selectedDateKey === todayKey ? "today" : `on ${format(selectedDate, "MMM d")}`;
 
   /* --- Actions --------------------------------------------------------------- */
 
@@ -717,53 +477,18 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
     setSelectedDate(nextToday);
   }
 
-  function createEventFor(day = selectedDate, startMinutes = 9 * 60) {
-    const startHour = Math.floor(startMinutes / 60);
-    const startMin = startMinutes % 60;
-    const endMinutes = Math.min(startMinutes + 60, 23 * 60 + 59);
+  function openDraft(draft: EventDraft) {
     setEventMessage(null);
-    setEventDraft({
-      id: null,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago",
-      repeating: false,
-      version: null,
-      title: "",
-      details: "",
-      location: "",
-      date: dayKey(day),
-      endDate: dayKey(addDays(day, 1)),
-      startTime: `${String(startHour).padStart(2, "0")}:${String(startMin).padStart(2, "0")}`,
-      endTime: `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`,
-      allDay: false,
-      color: null,
-      status: "confirmed",
-      transparency: "opaque",
-    });
+    setEventError(null);
+    setEventDraft(draft);
+  }
+
+  function createEventFor(day = selectedDate, startMinutes = 9 * 60) {
+    openDraft(newEventDraft(day, startMinutes, Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago"));
   }
 
   function editEvent(event: StickyCalendarEvent) {
-    // The displayed occurrence is virtual. Edit the saved series anchor, never
-    // replace its start date with the selected September/October meeting.
-    const schedule = event.series ?? event;
-    const date = event.allDay ? schedule.startDate ?? selectedDateKey : schedule.startAt ? formatInTimeZone(schedule.startAt, event.timezone, "yyyy-MM-dd") : selectedDateKey;
-    setEventMessage(null);
-    setEventDraft({
-      id: event.id,
-      timezone: event.timezone,
-      repeating: Boolean(event.recurrence?.length || event.series),
-      version: event.version,
-      title: event.title,
-      details: event.details,
-      location: event.location,
-      date,
-      endDate: schedule.endDate ?? dayKey(addDays(new Date(`${date}T12:00:00`), 1)),
-      startTime: schedule.startAt ? formatInTimeZone(schedule.startAt, event.timezone, "HH:mm") : "09:00",
-      endTime: schedule.endAt ? formatInTimeZone(schedule.endAt, event.timezone, "HH:mm") : "10:00",
-      allDay: event.allDay,
-      color: event.color,
-      status: event.status,
-      transparency: event.transparency,
-    });
+    openDraft(draftFromEvent(event, selectedDateKey));
   }
 
   /* --- Render ------------------------------------------------------------------ */
@@ -784,10 +509,12 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         transition: { duration: 0.55, ease: EASE },
       };
 
-  // Keyboard: t today · arrows move · m/w/d views · n new event.
+  // Keyboard: t today · arrows move · m/w/d views.
+  // N belongs to the workspace (new task), so the calendar leaves it alone.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.metaKey || event.ctrlKey || event.altKey || eventDraft) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], dialog[open]')) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       switch (event.key) {
@@ -797,7 +524,6 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         case "m": changeView("month"); break;
         case "w": changeView("week"); break;
         case "d": changeView("day"); break;
-        case "n": createEventFor(); break;
         default: return;
       }
       event.preventDefault();
@@ -809,11 +535,14 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
   /** Persistent cursor spotlight on any [data-spot] object under the pointer. */
   function handleSpotlight(event: React.PointerEvent<HTMLElement>) {
     if (event.pointerType !== "mouse") return;
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-spot]");
-    if (!target) return;
-    const bounds = target.getBoundingClientRect();
-    target.style.setProperty("--mx", `${(((event.clientX - bounds.left) / bounds.width) * 100).toFixed(1)}%`);
-    target.style.setProperty("--my", `${(((event.clientY - bounds.top) / bounds.height) * 100).toFixed(1)}%`);
+    // An event inside a cell inside a panel: each layer holds its own light.
+    let target = (event.target as HTMLElement).closest<HTMLElement>("[data-spot]");
+    while (target) {
+      const bounds = target.getBoundingClientRect();
+      target.style.setProperty("--mx", `${(((event.clientX - bounds.left) / bounds.width) * 100).toFixed(1)}%`);
+      target.style.setProperty("--my", `${(((event.clientY - bounds.top) / bounds.height) * 100).toFixed(1)}%`);
+      target = target.parentElement?.closest<HTMLElement>("[data-spot]") ?? null;
+    }
   }
 
   /** Hovering an object lights every other rendering of the same thing. */
@@ -840,6 +569,9 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
     root.querySelectorAll<HTMLElement>(`[data-key="${linkedKey.current}"]`).forEach((node) => node.classList.remove("is-linked"));
     linkedKey.current = null;
   }
+
+  // While the editor is open its own problems are shown inside it.
+  const statusText = eventMessage ?? (eventDraft ? null : eventError) ?? (showEvents ? eventsQuery.error?.message : null);
 
   return (
     <LayoutGroup id="sticky-calendar">
@@ -933,7 +665,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         </header>
 
         <AnimatePresence initial={false}>
-          {eventMessage || (showEvents && eventsQuery.error) ? (
+          {statusText ? (
             <motion.p
               key="status"
               className="calendar-status"
@@ -943,7 +675,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2, ease: EASE }}
             >
-              {eventMessage ?? eventsQuery.error?.message}
+              {statusText}
             </motion.p>
           ) : null}
         </AnimatePresence>
@@ -977,7 +709,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
                   return (
                     <article
                       key={key}
-                      className={`calendar-cell${!isCurrentMonth ? " out-of-month" : ""}${isToday(day) ? " today" : ""}${selected ? " selected" : ""}${weekend ? " weekend" : ""}`}
+                      className={`calendar-cell${!isCurrentMonth ? " out-of-month" : ""}${key === todayKey ? " today" : ""}${selected ? " selected" : ""}${weekend ? " weekend" : ""}`}
                       style={{ "--cell-i": (cellIndex % 7) + Math.floor(cellIndex / 7) } as React.CSSProperties}
                       data-spot=""
                       aria-label={`${format(day, "EEEE, MMMM d")}, ${contentSummary(content, dayOccurrences.length, dayTasks.length)}`}
@@ -1054,7 +786,8 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
               occurrences={selectedOccurrences}
               listById={listById}
               recurringTaskIds={recurringTaskIds}
-              nowMinutes={isToday(selectedDate) ? nowMinutes : null}
+              todayKey={todayKey}
+              nowMinutes={selectedDateKey === todayKey ? nowMinutes : null}
               onTaskSelect={onTaskSelect}
               onEventSelect={editEvent}
               onCreateEvent={() => createEventFor(selectedDate)}
@@ -1076,6 +809,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
               tasksByDate={tasksByDate}
               listById={listById}
               selectedDate={selectedDate}
+              todayKey={todayKey}
               nowMinutes={nowMinutes}
               scrollRef={timeGridRef}
               onTaskSelect={onTaskSelect}
@@ -1087,7 +821,10 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
               <div className="cal-day-side">
                 <MiniMonth
                   selected={selectedDate}
-                  occurrencesByDate={occurrencesByDate}
+                  shown={miniMonth}
+                  todayKey={todayKey}
+                  onBrowse={(month) => setBrowsed({ from: selectedDateKey, month })}
+                  occurrencesByDate={miniOccurrences}
                   tasksByDate={tasksByDate}
                   onSelect={(day) => {
                     setSelectedDate(day);
@@ -1101,7 +838,8 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
                   occurrences={selectedOccurrences}
                   listById={listById}
                   recurringTaskIds={recurringTaskIds}
-                  nowMinutes={isToday(selectedDate) ? nowMinutes : null}
+                  todayKey={todayKey}
+              nowMinutes={selectedDateKey === todayKey ? nowMinutes : null}
                   onTaskSelect={onTaskSelect}
                   onEventSelect={editEvent}
                   onCreateEvent={() => createEventFor(selectedDate)}
@@ -1117,6 +855,7 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
             <EventEditor
               key="editor"
               draft={eventDraft}
+              error={eventError}
               onChange={setEventDraft}
               onClose={() => setEventDraft(null)}
               onSave={() => saveEvent.mutate(eventDraft)}
@@ -1128,729 +867,5 @@ export function StickyCalendar({ tasks: currentTasks, lists, recurringTaskIds, o
         </AnimatePresence>
       </section>
     </LayoutGroup>
-  );
-}
-
-/* ------------------------------------------------------------------------
-   Time grid (week + day)
-   ------------------------------------------------------------------------ */
-
-type TimeGridProps = {
-  days: Date[];
-  occurrencesByDate: Map<string, Occurrence[]>;
-  tasksByDate: Map<string, StickyTask[]>;
-  listById: Map<string, StickyList>;
-  selectedDate: Date;
-  nowMinutes: number | null;
-  scrollRef: React.RefObject<HTMLDivElement | null>;
-  onTaskSelect: (taskId: string) => void;
-  onEventSelect: (event: StickyCalendarEvent) => void;
-  onCreateAt: (day: Date, minutes: number) => void;
-  onDayHeader?: (day: Date) => void;
-};
-
-function TimeGrid({
-  days,
-  occurrencesByDate,
-  tasksByDate,
-  listById,
-  selectedDate,
-  nowMinutes,
-  scrollRef,
-  onTaskSelect,
-  onEventSelect,
-  onCreateAt,
-  onDayHeader,
-}: TimeGridProps) {
-  const reduceMotion = useCalendarReducedMotion();
-  const todayKey = dayKey(new Date());
-  const hours = Array.from({ length: 24 }, (_, hour) => hour);
-  // A 30-minute ghost slot follows the pointer across empty lane space.
-  const [ghost, setGhost] = useState<{ key: string; minutes: number } | null>(null);
-  const columns = days.map((day) => {
-    const key = dayKey(day);
-    const occurrences = occurrencesByDate.get(key) ?? [];
-    const tasks = tasksByDate.get(key) ?? [];
-    return {
-      day,
-      key,
-      allDay: occurrences.filter((occurrence) => occurrence.event.allDay),
-      timed: placeTimed(occurrences),
-      timedTasks: tasks.filter((task) => taskMinutes(task) !== null),
-      floatingTasks: tasks.filter((task) => taskMinutes(task) === null),
-    };
-  });
-  const hasAllDayRow = columns.some((column) => column.allDay.length || column.floatingTasks.length);
-
-  function handleLaneClick(day: Date, event: React.MouseEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const minutes = Math.floor(((event.clientY - bounds.top) / HOUR_PX) * 60);
-    onCreateAt(day, Math.max(0, Math.min(23 * 60, Math.round(minutes / 15) * 15)));
-  }
-
-  function handleLaneHover(key: string, event: React.PointerEvent<HTMLDivElement>) {
-    if (event.pointerType !== "mouse") return;
-    if (event.target !== event.currentTarget) {
-      setGhost((current) => (current ? null : current));
-      return;
-    }
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const minutes = Math.max(0, Math.min(23 * 60 + 30, Math.floor(((event.clientY - bounds.top) / HOUR_PX) * 60 / 15) * 15));
-    setGhost((current) => (current && current.key === key && current.minutes === minutes ? current : { key, minutes }));
-  }
-
-  return (
-    <div className={`cal-timegrid${days.length === 1 ? " single" : ""}`} style={{ "--cal-days": days.length } as React.CSSProperties}>
-      <div className="cal-timegrid-head">
-        <span className="cal-timegrid-corner" aria-hidden="true">
-          <Clock3 size={13} />
-        </span>
-        {columns.map(({ day, key }) => {
-          const header = (
-            <>
-              <span>{format(day, "EEE")}</span>
-              <strong>{format(day, "d")}</strong>
-            </>
-          );
-          const weekend = day.getDay() === 0 || day.getDay() === 6;
-          const className = `cal-timegrid-day${key === todayKey ? " today" : ""}${isSameDay(day, selectedDate) ? " selected" : ""}${weekend ? " weekend" : ""}`;
-          return onDayHeader ? (
-            <button key={key} type="button" className={className} data-key={`lane-${key}`} onClick={() => onDayHeader(day)} aria-label={`Open ${format(day, "EEEE, MMMM d")} in day view`}>
-              {header}
-            </button>
-          ) : (
-            <div key={key} className={className} data-key={`lane-${key}`}>
-              {header}
-            </div>
-          );
-        })}
-      </div>
-
-      {hasAllDayRow ? (
-        <div className="cal-timegrid-allday">
-          <span className="cal-timegrid-corner cal-timegrid-allday-label">All day</span>
-          {columns.map(({ key, allDay, floatingTasks }) => (
-            <div key={key} className="cal-timegrid-allday-cell" data-key={`lane-${key}`}>
-              <AnimatePresence>
-                {allDay.map((occurrence, index) => (
-                  <motion.button
-                    key={`ev-${occurrence.event.occurrenceId ?? occurrence.event.id}`}
-                    type="button"
-                    className={`cal-event cal-event-bar ${eventClass(occurrence.event)}${occurrence.isStart ? "" : " continues-before"}${occurrence.isEnd ? "" : " continues-after"}`}
-                    data-key={`ev-${occurrence.event.occurrenceId ?? occurrence.event.id}`}
-                    data-spot=""
-                    onClick={() => onEventSelect(occurrence.event)}
-                    initial={reduceMotion ? false : { opacity: 0, clipPath: "inset(0 100% 0 0 round 6px)" }}
-                    animate={{ opacity: 1, clipPath: "inset(0 0% 0 0 round 6px)" }}
-                    exit={reduceMotion ? undefined : { opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.6, ease: EASE, delay: 0.1 + index * 0.05 }}
-                  >
-                    <strong>{occurrence.event.title}</strong>
-                  </motion.button>
-                ))}
-                {floatingTasks.map((task) => (
-                  <motion.button
-                    key={`tk-${task.id}`}
-                    type="button"
-                    className={`calendar-task cal-task-pin color-${listById.get(task.listId)?.color ?? task.color}${taskStateClass(task, todayKey)}`}
-                    data-key={`tk-${task.id}`}
-                    data-spot=""
-                    onClick={() => onTaskSelect(task.id)}
-                    title={task.title}
-                    initial={reduceMotion ? false : { opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={reduceMotion ? undefined : { opacity: 0, scale: 0.94 }}
-                    transition={springs.snappy}
-                  >
-                    <i aria-hidden="true" />
-                    <span className="calendar-task-title">{task.title || "Untitled"}{task.parentTitle ? <small className="calendar-parent-context"> · {task.parentTitle}</small> : null}</span>
-                    {task.isCompleted ? <Check size={11} aria-hidden="true" /> : null}
-                  </motion.button>
-                ))}
-              </AnimatePresence>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="cal-timegrid-scroll" ref={scrollRef}>
-        <div className="cal-timegrid-body" style={{ height: 24 * HOUR_PX }}>
-          <div className="cal-timegrid-hours" aria-hidden="true">
-            {hours.map((hour) => (
-              <span key={hour} style={{ top: hour * HOUR_PX }}>
-                {hour ? clockLabel(hour * 60) : ""}
-              </span>
-            ))}
-          </div>
-
-          {columns.map(({ day, key, timed, timedTasks }) => (
-            <div
-              key={key}
-              className={`cal-timegrid-lane${key === todayKey ? " today" : ""}${day.getDay() === 0 || day.getDay() === 6 ? " weekend" : ""}`}
-              data-key={`lane-${key}`}
-              onClick={(event) => handleLaneClick(day, event)}
-              onPointerMove={(event) => handleLaneHover(key, event)}
-              onPointerLeave={() => setGhost(null)}
-              role="presentation"
-            >
-              {ghost && ghost.key === key ? (
-                <span className="cal-ghost" style={{ top: (ghost.minutes / 60) * HOUR_PX, "--hour-px": `${HOUR_PX}px` } as React.CSSProperties} aria-hidden="true">
-                  <b>{clockLabel(ghost.minutes)}</b>
-                </span>
-              ) : null}
-              {hours.map((hour) => (
-                <i key={hour} className="cal-timegrid-rule" style={{ top: hour * HOUR_PX }} aria-hidden="true" />
-              ))}
-
-              <AnimatePresence>
-                {timed.map((occurrence, index) => {
-                  const top = (occurrence.startMin / 60) * HOUR_PX;
-                  const height = Math.max(((occurrence.endMin - occurrence.startMin) / 60) * HOUR_PX, 22);
-                  const width = 100 / occurrence.columns;
-                  const compact = height < 40;
-                  return (
-                    <motion.button
-                      key={`ev-${occurrence.event.occurrenceId ?? occurrence.event.id}`}
-                      type="button"
-                      className={`cal-event cal-event-block ${eventClass(occurrence.event)}${compact ? " compact" : ""}${occurrence.isStart ? "" : " continues-before"}${occurrence.isEnd ? "" : " continues-after"}`}
-                      style={{ top, height, left: `calc(${occurrence.column * width}% + 2px)`, width: `calc(${width}% - 4px)` }}
-                      data-key={`ev-${occurrence.event.occurrenceId ?? occurrence.event.id}`}
-                      data-spot=""
-                      onClick={() => onEventSelect(occurrence.event)}
-                      title={`${occurrenceTime(occurrence)} · ${occurrence.event.title}`}
-                      initial={reduceMotion ? false : { opacity: 0, scaleY: 0 }}
-                      animate={{ opacity: 1, scaleY: 1 }}
-                      exit={reduceMotion ? undefined : { opacity: 0, scaleY: 0.9 }}
-                      transition={{ duration: 0.7, ease: EASE, delay: 0.15 + index * 0.06 }}
-                    >
-                      <span className="cal-event-block-copy">
-                        <strong>{occurrence.event.title}</strong>
-                        <span className="cal-event-time">{occurrenceTime(occurrence)}</span>
-                        {!compact && occurrence.event.location ? (
-                          <span className="cal-event-place">
-                            <MapPin size={10} /> {occurrence.event.location}
-                          </span>
-                        ) : null}
-                      </span>
-                      <EventStatusGlyph event={occurrence.event} />
-                    </motion.button>
-                  );
-                })}
-                {timedTasks.map((task) => {
-                  const minutes = taskMinutes(task) ?? 0;
-                  const list = listById.get(task.listId);
-                  return (
-                    <motion.button
-                      key={`tk-${task.id}`}
-                      type="button"
-                      className={`calendar-task cal-task-pin cal-task-timed color-${listById.get(task.listId)?.color ?? task.color}${taskStateClass(task, todayKey)}`}
-                      data-key={`tk-${task.id}`}
-                      data-spot=""
-                      style={{ top: (minutes / 60) * HOUR_PX - 11 }}
-                      onClick={() => onTaskSelect(task.id)}
-                      title={`${formattedTime(task.dueTime)} · ${task.title}${list ? ` · ${list.name}` : ""}`}
-                      initial={reduceMotion ? false : { opacity: 0, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={reduceMotion ? undefined : { opacity: 0, x: -6 }}
-                      transition={springs.snappy}
-                    >
-                      <i aria-hidden="true" />
-                      <span className="calendar-task-title">{task.title || "Untitled"}{task.parentTitle ? <small className="calendar-parent-context"> · {task.parentTitle}</small> : null}</span>
-                      {task.isCompleted ? <Check size={11} aria-hidden="true" /> : null}
-                    </motion.button>
-                  );
-                })}
-              </AnimatePresence>
-
-              {key === todayKey && nowMinutes !== null ? (
-                <span className="cal-now" style={{ top: (nowMinutes / 60) * HOUR_PX }} aria-hidden="true">
-                  <i />
-                  <b>{clockLabel(nowMinutes)}</b>
-                </span>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------------
-   Mini month (day view navigator)
-   ------------------------------------------------------------------------ */
-
-function MiniMonth({
-  selected,
-  occurrencesByDate,
-  tasksByDate,
-  onSelect,
-}: {
-  selected: Date;
-  occurrencesByDate: Map<string, Occurrence[]>;
-  tasksByDate: Map<string, StickyTask[]>;
-  onSelect: (day: Date) => void;
-}) {
-  const [cursor, setCursor] = useState(() => startOfMonth(selected));
-  const shown = isSameMonth(cursor, selected) ? cursor : startOfMonth(selected);
-  const gridStart = startOfWeek(shown);
-  const days = eachDayOfInterval({ start: gridStart, end: addDays(gridStart, 41) });
-
-  return (
-    <div className="cal-mini" aria-label="Mini month">
-      <div className="cal-mini-head">
-        <strong>{format(shown, "MMMM")}</strong>
-        <span>
-          <button type="button" aria-label="Previous month" onClick={() => setCursor(addMonths(shown, -1))}>
-            <ChevronLeft size={14} />
-          </button>
-          <button type="button" aria-label="Next month" onClick={() => setCursor(addMonths(shown, 1))}>
-            <ChevronRight size={14} />
-          </button>
-        </span>
-      </div>
-      <div className="cal-mini-grid">
-        {WEEKDAYS.map((day) => (
-          <i key={day}>{day[0]}</i>
-        ))}
-        {days.map((day) => {
-          const key = dayKey(day);
-          const eventColors = Array.from(new Set((occurrencesByDate.get(key) ?? []).map((item) => item.event.color ?? "azure"))).slice(0, 3);
-          const hasTasks = (tasksByDate.get(key) ?? []).length > 0;
-          return (
-            <button
-              key={key}
-              type="button"
-              className={`cal-mini-day${isSameMonth(day, shown) ? "" : " muted"}${isToday(day) ? " today" : ""}${isSameDay(day, selected) ? " selected" : ""}`}
-              aria-label={format(day, "EEEE, MMMM d")}
-              onClick={() => onSelect(day)}
-            >
-              {format(day, "d")}
-              {eventColors.length || hasTasks ? (
-                <span className="cal-mini-dots" aria-hidden="true">
-                  {eventColors.map((color) => (
-                    <i key={color} style={{ "--dot": `var(--${color}-edge)` } as React.CSSProperties} />
-                  ))}
-                  {hasTasks ? <i /> : null}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------------
-   Agenda (month sidebar + day briefing)
-   ------------------------------------------------------------------------ */
-
-type CalendarAgendaProps = {
-  content: CalendarContent;
-  date: Date;
-  tasks: StickyTask[];
-  occurrences: Occurrence[];
-  listById: Map<string, StickyList>;
-  recurringTaskIds: ReadonlySet<string>;
-  nowMinutes: number | null;
-  onTaskSelect: (taskId: string) => void;
-  onEventSelect: (event: StickyCalendarEvent) => void;
-  onCreateEvent: () => void;
-  onOpenDay?: () => void;
-  rich?: boolean;
-};
-
-function CalendarAgenda({
-  content,
-  date,
-  tasks,
-  occurrences,
-  listById,
-  recurringTaskIds,
-  nowMinutes,
-  onTaskSelect,
-  onEventSelect,
-  onCreateEvent,
-  onOpenDay,
-  rich,
-}: CalendarAgendaProps) {
-  const reduceMotion = useCalendarReducedMotion();
-  const todayKey = dayKey(new Date());
-  const listRank = useMemo(() => new Map(Array.from(listById.keys()).map((id, index) => [id, index])), [listById]);
-  const busy = occurrences.reduce(
-    (sum, item) => (item.event.allDay || item.event.transparency === "transparent" ? sum : sum + (item.endMin - item.startMin)),
-    0,
-  );
-
-  // One chronological timeline: events and tasks interleaved by time.
-  type Row = { key: string; minutes: number; kind: "event"; occurrence: Occurrence } | { key: string; minutes: number; kind: "task"; task: StickyTask };
-  const rows: Row[] = [
-    ...occurrences.map((occurrence) => ({
-      key: `ev-${occurrence.event.occurrenceId ?? occurrence.event.id}`,
-      minutes: occurrence.event.allDay ? -1 : occurrence.startMin,
-      kind: "event" as const,
-      occurrence,
-    })),
-    // Untimed tasks sort after every timed item in their group ("any time").
-    ...tasks.map((task) => ({ key: `tk-${task.id}`, minutes: taskMinutes(task) ?? 24 * 60 + 1, kind: "task" as const, task })),
-  ].sort((a, b) => {
-    // One-off items run chronologically; repeating tasks trail, ranked by
-    // their list's position on the dashboard, then by time.
-    const aRepeats = a.kind === "task" && recurringTaskIds.has(a.task.id) ? 1 : 0;
-    const bRepeats = b.kind === "task" && recurringTaskIds.has(b.task.id) ? 1 : 0;
-    if (aRepeats !== bRepeats) return aRepeats - bRepeats;
-    if (aRepeats && a.kind === "task" && b.kind === "task") {
-      const rank = (listRank.get(a.task.listId) ?? Number.MAX_SAFE_INTEGER) - (listRank.get(b.task.listId) ?? Number.MAX_SAFE_INTEGER);
-      if (rank) return rank;
-    }
-    return a.minutes - b.minutes;
-  });
-
-  const nowIndex =
-    nowMinutes === null
-      ? -1
-      : rows.findIndex((row) => !(row.kind === "task" && recurringTaskIds.has(row.task.id)) && row.minutes > nowMinutes);
-
-  return (
-    <aside className={`calendar-agenda${rich ? " rich" : ""}`} aria-label={`Schedule for ${format(date, "MMMM d")}`}>
-      <header className="calendar-agenda-header">
-        <span className="calendar-agenda-date">
-          <small>{format(date, "EEE")}</small>
-          <strong>{format(date, "d")}</strong>
-        </span>
-        <div className="calendar-agenda-copy">
-          <strong>{isToday(date) ? "Today" : format(date, "MMMM d")}</strong>
-          <small>
-            {contentSummary(content, occurrences.length, tasks.length)}
-            {busy ? ` · ${durationLabel(busy)} busy` : ""}
-          </small>
-        </div>
-        {onOpenDay ? (
-          <button type="button" className="calendar-agenda-open" onClick={onOpenDay} aria-label={`Open ${format(date, "MMMM d")} in day view`}>
-            Day
-          </button>
-        ) : null}
-        <button type="button" className="calendar-agenda-add" onClick={onCreateEvent} aria-label={`Add event on ${format(date, "MMMM d")}`}>
-          <Plus size={15} />
-        </button>
-      </header>
-
-      <div className="calendar-agenda-list">
-        {rows.length ? (
-          <ol className="cal-timeline">
-            <AnimatePresence mode="popLayout">
-              {rows.map((row, index) => {
-                const rowMotion = reduceMotion
-                  ? {}
-                  : {
-                      layout: "position" as const,
-                      initial: { opacity: 0, x: 10 },
-                      animate: { opacity: 1, x: 0 },
-                      exit: { opacity: 0, x: -10 },
-                      transition: { ...springs.paper, delay: 0.08 + index * 0.05 },
-                    };
-                const nowMarker =
-                  nowIndex === index ? (
-                    <span className="cal-timeline-now" aria-hidden="true">
-                      <span>Now</span>
-                      <i />
-                    </span>
-                  ) : null;
-
-                if (row.kind === "event") {
-                  const { occurrence } = row;
-                  const { event } = occurrence;
-                  const minutes = occurrence.endMin - occurrence.startMin;
-                  return (
-                    <motion.li key={row.key} {...rowMotion}>
-                      {nowMarker}
-                      <button type="button" className={`cal-event cal-event-row ${eventClass(event)}`} data-key={`ev-${event.occurrenceId ?? event.id}`} data-spot="" onClick={() => onEventSelect(event)}>
-                        <span className="cal-row-time">
-                          <strong>{event.allDay ? "All day" : clockLabel(occurrence.startMin)}</strong>
-                          {!event.allDay ? <small>{durationLabel(minutes)}</small> : null}
-                        </span>
-                        <i className="cal-row-rail" aria-hidden="true" />
-                        <span className="cal-row-copy">
-                          <strong>{event.title}</strong>
-                          <span className="cal-row-meta">
-                            {!event.allDay ? <span>{clockLabel(occurrence.startMin)} – {clockLabel(occurrence.endMin)}</span> : null}
-                            {event.location ? (
-                              <span>
-                                <MapPin size={10} /> {event.location}
-                              </span>
-                            ) : null}
-                            {rich && event.details ? <em>{event.details}</em> : null}
-                          </span>
-                        </span>
-                        <EventStatusGlyph event={event} />
-                      </button>
-                    </motion.li>
-                  );
-                }
-
-                const { task } = row;
-                const list = listById.get(task.listId);
-                const time = formattedTime(task.dueTime);
-                return (
-                  <motion.li key={row.key} {...rowMotion}>
-                    {nowMarker}
-                    <button
-                      type="button"
-                      className={`calendar-agenda-task cal-task-row color-${listById.get(task.listId)?.color ?? task.color}${taskStateClass(task, todayKey)}`}
-                      data-key={`tk-${task.id}`}
-                      data-spot=""
-                      onClick={() => onTaskSelect(task.id)}
-                    >
-                      <span className="cal-row-time">
-                        <strong>{time ?? "Any time"}</strong>
-                        <small>due</small>
-                      </span>
-                      <i className="cal-row-rail" aria-hidden="true" />
-                      <span className="cal-row-copy">
-                        <strong>{task.title || "Untitled task"}</strong>{task.parentTitle ? <span className="calendar-parent-context">{task.parentTitle}</span> : null}
-                        <span className="cal-row-meta">
-                          {list ? <em>{list.name}</em> : null}
-                          {recurringTaskIds.has(task.id) ? (
-                            <span>
-                              <Repeat2 size={10} /> Repeats
-                            </span>
-                          ) : null}
-                          <span>{task.routineId ? occurrenceStatus(task).replaceAll("_", " ") : task.isCompleted ? "Completed" : task.dueTime ? "Scheduled" : "Flexible"}</span>
-                        </span>
-                      </span>
-                      <span className={`cal-task-check${task.isCompleted ? " done" : ""}`} aria-hidden="true">
-                        {task.isCompleted ? <Check size={12} /> : null}
-                      </span>
-                    </button>
-                  </motion.li>
-                );
-              })}
-            </AnimatePresence>
-          </ol>
-        ) : (
-          <div className="calendar-agenda-empty">
-            <CalendarDays size={18} />
-            <span>{emptyContent(content)}</span>
-            <button type="button" onClick={onCreateEvent}>
-              <Plus size={13} /> Reserve time
-            </button>
-          </div>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-/* ------------------------------------------------------------------------
-   Event editor sheet
-   ------------------------------------------------------------------------ */
-
-type EventEditorProps = {
-  draft: EventDraft;
-  onChange: (draft: EventDraft) => void;
-  onClose: () => void;
-  onSave: () => void;
-  onDelete: () => void;
-  saving: boolean;
-  deleting: boolean;
-};
-
-function EventEditor({ draft, onChange, onClose, onSave, onDelete, saving, deleting }: EventEditorProps) {
-  const reduceMotion = useCalendarReducedMotion();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const invalidTime = !draft.allDay && draft.endTime <= draft.startTime;
-  const canSave = Boolean(draft.title.trim()) && !invalidTime && !saving;
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
-
-  return (
-    <motion.div
-      className="cal-sheet-backdrop"
-      role="presentation"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0, transition: { duration: 0.16 } }}
-      transition={{ duration: 0.22 }}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <motion.form
-        className={`cal-sheet color-${draft.color ?? "default"}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={draft.id ? "Edit calendar event" : "Create calendar event"}
-        initial={reduceMotion ? false : { opacity: 0, y: 28, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={reduceMotion ? undefined : { opacity: 0, y: 16, scale: 0.98 }}
-        transition={reduceMotion ? { duration: 0 } : springs.drawer}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) onSave();
-        }}
-      >
-        <span className="cal-sheet-seam" aria-hidden="true" />
-        <header className="cal-sheet-head">
-          <div>
-            <p>{draft.repeating ? "Edit repeating event" : draft.id ? "Edit event" : "Reserve time"}</p>
-            <h3>{draft.title.trim() || "Untitled event"}</h3>
-          </div>
-          <button type="button" className="cal-sheet-close" onClick={onClose} aria-label="Close event editor">
-            <X size={17} />
-          </button>
-        </header>
-
-        {draft.repeating ? <p>Changes apply to every occurrence. Times are in {draft.timezone}.</p> : null}
-
-        <label className="cal-field cal-field-title">
-          <span>Title</span>
-          <input
-            autoFocus
-            required
-            maxLength={240}
-            value={draft.title}
-            onChange={(event) => set({ title: event.target.value })}
-            placeholder="Focus block, appointment, workout…"
-          />
-        </label>
-
-        <div className="cal-sheet-row">
-          <div className="cal-segmented cal-sheet-toggle" role="group" aria-label="Event length">
-            {[
-              { value: false, label: "Timed" },
-              { value: true, label: "All day" },
-            ].map((option) => (
-              <button
-                key={String(option.value)}
-                type="button"
-                className={draft.allDay === option.value ? "active" : ""}
-                aria-pressed={draft.allDay === option.value}
-                onClick={() => set({ allDay: option.value })}
-              >
-                {draft.allDay === option.value ? (
-                  <motion.span className="cal-segmented-pill" layoutId="cal-sheet-length" transition={reduceMotion ? { duration: 0 } : springs.snappy} aria-hidden="true" />
-                ) : null}
-                <span className="cal-segmented-label">{option.label}</span>
-              </button>
-            ))}
-          </div>
-          <div className="cal-segmented cal-sheet-toggle" role="group" aria-label="Availability">
-            {[
-              { value: "opaque", label: "Busy" },
-              { value: "transparent", label: "Free" },
-            ].map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className={draft.transparency === option.value ? "active" : ""}
-                aria-pressed={draft.transparency === option.value}
-                onClick={() => set({ transparency: option.value as EventDraft["transparency"] })}
-              >
-                {draft.transparency === option.value ? (
-                  <motion.span className="cal-segmented-pill" layoutId="cal-sheet-avail" transition={reduceMotion ? { duration: 0 } : springs.snappy} aria-hidden="true" />
-                ) : null}
-                <span className="cal-segmented-label">{option.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className={`cal-sheet-when${draft.allDay ? " all-day" : ""}`}>
-          <label className="cal-field">
-            <span>{draft.allDay ? "From" : "Date"}</span>
-            <input required type="date" value={draft.date} onChange={(event) => set({ date: event.target.value })} />
-          </label>
-          {draft.allDay ? (
-            <label className="cal-field">
-              <span>Until</span>
-              <input type="date" min={draft.date} value={draft.endDate} onChange={(event) => set({ endDate: event.target.value })} />
-            </label>
-          ) : (
-            <>
-              <label className="cal-field">
-                <span>Starts</span>
-                <input required type="time" value={draft.startTime} onChange={(event) => set({ startTime: event.target.value })} />
-              </label>
-              <label className={`cal-field${invalidTime ? " invalid" : ""}`}>
-                <span>Ends</span>
-                <input required type="time" value={draft.endTime} onChange={(event) => set({ endTime: event.target.value })} />
-              </label>
-            </>
-          )}
-        </div>
-
-        <div className="cal-field">
-          <span>Color</span>
-          <div className="cal-swatches" role="radiogroup" aria-label="Event color">
-            {EVENT_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                role="radio"
-                aria-checked={draft.color === color}
-                aria-label={color}
-                className={`cal-swatch color-${color}${draft.color === color ? " active" : ""}`}
-                onClick={() => set({ color: draft.color === color ? null : color })}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="cal-sheet-row">
-          <label className="cal-field">
-            <span>Location</span>
-            <input maxLength={500} value={draft.location} onChange={(event) => set({ location: event.target.value })} placeholder="Optional" />
-          </label>
-          <label className="cal-field cal-field-status">
-            <span>Status</span>
-            <select value={draft.status} onChange={(event) => set({ status: event.target.value as EventDraft["status"] })}>
-              <option value="confirmed">Confirmed</option>
-              <option value="tentative">Tentative</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </label>
-        </div>
-
-        <label className="cal-field">
-          <span>Details</span>
-          <textarea maxLength={20_000} rows={3} value={draft.details} onChange={(event) => set({ details: event.target.value })} placeholder="Anything worth remembering about this block" />
-        </label>
-
-        <footer className="cal-sheet-foot">
-          {draft.id ? (
-            <button
-              type="button"
-              className={`cal-sheet-delete${confirmDelete ? " armed" : ""}`}
-              disabled={deleting}
-              onClick={() => (confirmDelete ? onDelete() : setConfirmDelete(true))}
-              onBlur={() => setConfirmDelete(false)}
-            >
-              <Trash2 size={14} />
-              {confirmDelete ? (draft.repeating ? "Delete entire series" : "Confirm delete") : "Delete"}
-            </button>
-          ) : (
-            <span />
-          )}
-          <div>
-            <button type="button" className="cal-sheet-cancel" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="cal-sheet-save" disabled={!canSave}>
-              {saving ? "Saving…" : draft.id ? "Save changes" : "Reserve"}
-            </button>
-          </div>
-        </footer>
-      </motion.form>
-    </motion.div>
   );
 }

@@ -112,6 +112,17 @@ export type StickyRecurrenceRule = {
   updatedAt: string;
 };
 
+/** A repeating task whose schedule is on hold, so it has no task on the board. */
+export type StickyPausedRoutine = {
+  /** The recurrence rule id. Resume by updating that rule with paused: false. */
+  id: string;
+  listId: string;
+  title: string;
+  color: StickyColor;
+  frequency: RecurrenceFrequency;
+  updatedAt: string;
+};
+
 export type StickyPreferences = {
   completedOpenByList: Record<string, boolean>;
   density: "compact" | "comfortable";
@@ -135,6 +146,7 @@ export type StickyWorkspaceData = {
   tasks: StickyTask[];
   subtasks: StickySubtask[];
   recurrenceRules: StickyRecurrenceRule[];
+  pausedRoutines: StickyPausedRoutine[];
   preferences: StickyPreferences;
   userState: StickyUserState;
   history?: {
@@ -209,6 +221,15 @@ export type DbRecurrenceRule = {
   timezone: string;
   paused: boolean;
   created_at: string;
+  updated_at: string;
+};
+
+export type DbPausedRoutine = {
+  id: string;
+  list_id: string;
+  title: string;
+  color: StickyColor;
+  frequency: RecurrenceFrequency;
   updated_at: string;
 };
 

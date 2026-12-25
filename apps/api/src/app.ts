@@ -10,8 +10,10 @@ import {
   createReminderSchema,
   createSubtaskSchema,
   createTaskSchema,
+  deleteTaskScopeSchema,
   destructiveConfirmationSchema,
   moveTaskSchema,
+  isNamedTimeZone,
   reorderSubtasksSchema,
   snoozeReminderSchema,
   updateListSchema,
@@ -21,7 +23,6 @@ import {
   timeBlockTaskSchema,
 } from "@sticky/contracts";
 import { requireDestructiveConfirmation, requireScope, StickyDomainError } from "@sticky/domain";
-import { start } from "workflow/api";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
@@ -30,6 +31,7 @@ import { errorResponse } from "./errors";
 import { idempotent } from "./idempotency";
 import { agentRateLimit, authenticate, enforceOrigin, requestContext, type ApiVariables } from "./middleware";
 import { createMcpApp } from "./mcp";
+import { startOutbox } from "./outbox";
 import { createOAuthApp } from "./oauth-routes";
 import { oauthConnectionName } from "./oauth-clients";
 import { createCredentialToken, getRuntime } from "./runtime";
@@ -43,13 +45,13 @@ import {
   selectGoogleCalendars,
   selectGoogleLists,
 } from "./services/google";
-import { deliverReminder } from "./services/notifications";
+import { deliverDueReminders } from "./services/notifications";
 import {
-  reconcileTaskReminder,
+  recoverRemindersOnLoad,
   replaceTaskReminder,
   scheduleReminderWorkflow,
+  syncTaskReminder,
 } from "./services/reminder-policy";
-import { outboxWorkflow } from "./workflows/outbox";
 
 type Env = { Variables: ApiVariables };
 const googleOAuthCookie = "sticky_google_oauth";
@@ -75,9 +77,7 @@ function parseJson<T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> {
 
 async function mutate<T>(c: Context<Env>, body: unknown, operation: () => Promise<T>) {
   const execution = await idempotent(c.get("actor"), `${c.req.method}:${c.req.path}`, body, operation);
-  if (!execution.replayed && process.env.WORKFLOW_ENABLED !== "false") {
-    await start(outboxWorkflow, [c.get("actor").userId]);
-  }
+  if (!execution.replayed) await startOutbox(c.get("actor").userId);
   return success(c, execution.value, execution.replayed);
 }
 
@@ -86,6 +86,21 @@ function requireCron(c: Context) {
   const supplied = c.req.header("authorization")?.replace(/^Bearer\s+/i, "");
   if (!secret || supplied !== secret) throw new StickyDomainError("unauthorized", "Invalid worker credential.", 401);
 }
+
+/** The database explains its own refusals; pass those on instead of a generic failure. */
+function databaseRefusal(error: { message: string; code?: string }) {
+  const details = { databaseCode: error.code };
+  switch (error.code) {
+    case "42501": return new StickyDomainError("forbidden", error.message, 403, details);
+    case "P0002": return new StickyDomainError("not_found", error.message, 404, details);
+    case "P0001": case "22023": return new StickyDomainError("validation_error", error.message, 422, details);
+    case "PT409": case "23505": return new StickyDomainError("conflict", error.message, 409, details);
+    default: return new StickyDomainError("internal_error", error.message, 500, details);
+  }
+}
+
+// These check ownership themselves and answer a retry after the row is gone.
+const undoCommands = new Set(["delete_task_with_undo", "clear_completed_with_undo", "delete_list_with_undo", "restore_deleted"]);
 
 const webCommandColumns: Record<string, ReadonlySet<string>> = {
   user_state: new Set(["selected_list_id", "search_query", "last_opened_at"]),
@@ -106,12 +121,24 @@ function validateWebCommandPayload(table: string, action: string, payload: unkno
   for (const row of rows as Array<Record<string, unknown>>) {
     const rejected = Object.keys(row).filter((key) => !allowed.has(key));
     if (rejected.length) throw new StickyDomainError("validation_error", "This save command contains fields Sticky does not allow.", 422, { rejected });
+    if ("timezone" in row && !(typeof row.timezone === "string" && isNamedTimeZone(row.timezone))) {
+      throw new StickyDomainError("validation_error", "Use a valid IANA timezone, such as America/Chicago.", 422);
+    }
     if ("user_id" in row && row.user_id !== userId) throw new StickyDomainError("forbidden", "A save cannot target another account.", 403);
   }
 }
 
+/** Runs after the change is saved, so it reports problems without failing the save. */
+async function recordActivity(events: Record<string, unknown> | Array<Record<string, unknown>>) {
+  try {
+    const { error } = await getRuntime().db.from("task_activity").insert(events);
+    if (error) throw error;
+  } catch (error) {
+    console.error("Sticky could not write an activity record", { error });
+  }
+}
+
 async function recordWebCommand(actor: ActorContext, table: string, action: string, rows: Array<Record<string, unknown>>) {
-  const { db } = getRuntime();
   const events = rows.filter((row) => row.id).map((row) => ({
     user_id: actor.userId,
     task_id: table === "tasks" && action !== "delete" ? row.id : table === "subtasks" ? row.task_id : null,
@@ -124,7 +151,7 @@ async function recordWebCommand(actor: ActorContext, table: string, action: stri
     idempotency_key: actor.idempotencyKey,
     metadata: action === "delete" ? { deletedId: row.id } : {},
   }));
-  if (events.length) await db.from("task_activity").insert(events);
+  if (events.length) await recordActivity(events);
 }
 
 async function assertOwnedRows(table: string, ids: string[], userId: string) {
@@ -167,23 +194,32 @@ const app = new Hono<Env>();
   app.get("/api/health", (c) => c.json({ data: { status: "ok", service: "sticky-api", version: "1.0.0", time: new Date().toISOString() }, meta: { requestId: c.get("requestId") } }));
 
   app.get("/api/webhooks/google/oauth", async (c) => {
+    const site = process.env.NEXT_PUBLIC_SITE_URL ?? new URL(c.req.url).origin;
+    const refused = c.req.query("error");
+    if (refused) {
+      deleteCookie(c, googleOAuthCookie, { path: googleOAuthCookiePath });
+      return c.redirect(`${site}/?settings=integrations&google=${refused === "access_denied" ? "cancelled" : "failed"}`);
+    }
     const code = c.req.query("code");
     const state = c.req.query("state");
     if (!code || !state) throw new StickyDomainError("bad_request", "Google did not return the required OAuth values.", 400);
-    await finishGoogleConnection(code, state, getCookie(c, googleOAuthCookie));
+    let connected = true;
+    try {
+      await finishGoogleConnection(code, state, getCookie(c, googleOAuthCookie));
+    } catch (error) {
+      // A connection started in another browser is refused outright. Anything else
+      // leaves a person on a blank page, so send them back to Sticky to try again.
+      if (error instanceof StickyDomainError && error.status === 403) throw error;
+      connected = false;
+      console.error("Google connection failed", error instanceof Error ? error.message : "unknown error");
+    }
     deleteCookie(c, googleOAuthCookie, { path: googleOAuthCookiePath });
-    const site = process.env.NEXT_PUBLIC_SITE_URL ?? new URL(c.req.url).origin;
-    return c.redirect(`${site}/?settings=integrations&google=connected`);
+    return c.redirect(`${site}/?settings=integrations&google=${connected ? "connected" : "failed"}`);
   });
 
   app.post("/api/workers/reminders/due", async (c) => {
     requireCron(c);
-    const { db } = getRuntime();
-    const { data, error } = await db.from("task_reminders").select("id,remind_at").eq("status", "scheduled").lte("remind_at", new Date().toISOString()).limit(100);
-    if (error) throw error;
-    const results = [];
-    for (const reminder of data ?? []) results.push(await deliverReminder(reminder.id, reminder.remind_at));
-    return c.json({ data: { processed: results.length }, meta: { requestId: c.get("requestId") } });
+    return c.json({ data: await deliverDueReminders(), meta: { requestId: c.get("requestId") } });
   });
 
   app.post("/api/workers/outbox", async (c) => {
@@ -223,6 +259,7 @@ const app = new Hono<Env>();
       getRuntime().repository.listTasks(actor, { includeCompleted: true }),
       getRuntime().repository.listSubtasks(actor),
       getRuntime().repository.listReminders(actor),
+      recoverRemindersOnLoad(actor.userId),
     ]);
     return success(c, { lists, tasks, subtasks, reminders });
   });
@@ -232,7 +269,11 @@ const app = new Hono<Env>();
     requireScope(actor, "tasks:read");
     const requested = c.req.query("completedListIds")?.split(",").filter(Boolean) ?? [];
     const ids = z.array(z.string().uuid()).max(500).parse(requested);
-    return success(c, await readWorkspaceRecords(getRuntime().db, actor.userId, ids));
+    const [records] = await Promise.all([
+      readWorkspaceRecords(getRuntime().db, actor.userId, ids),
+      recoverRemindersOnLoad(actor.userId),
+    ]);
+    return success(c, records);
   });
 
   app.get("/api/v1/routine-occurrences", async c => {
@@ -256,7 +297,7 @@ const app = new Hono<Env>();
     const body = await parseJson(c, z.object({ scheduledDate: z.iso.date(), status: z.enum(["completed", "not_completed", "skipped"]), version: z.int().positive() }));
     return mutate(c, body, async () => {
       const task = await getRuntime().repository.setOccurrenceStatus(actor, z.uuid().parse(c.req.param("id")), body.scheduledDate, body.status, body.version);
-      return { task, reminder: await reconcileTaskReminder(actor, task.id) };
+      return { task, reminder: await syncTaskReminder(actor, task.id) };
     });
   });
 
@@ -273,6 +314,7 @@ const app = new Hono<Env>();
       name: z.enum([
         "reorder_lists", "reorder_tasks", "reorder_subtasks", "move_task", "set_task_completed",
         "complete_task_with_recurrence", "undo_recurring_completion", "clear_completed_tasks", "advance_recurring_task",
+        "delete_task_with_undo", "clear_completed_with_undo", "delete_list_with_undo", "restore_deleted", "move_task_to_position",
       ]),
       args: z.record(z.string(), z.unknown()),
     }),
@@ -288,13 +330,14 @@ const app = new Hono<Env>();
     return mutate(c, body, async () => {
       const db = getRuntime().db;
       if (body.kind === "rpc") {
-        await authorizeWebRpc(body.args, actor.userId);
+        const undoable = undoCommands.has(body.name);
+        if (!undoable) await authorizeWebRpc(body.args, actor.userId);
         const result = await db.rpc(body.name, {
           ...body.args,
           p_request_user_id: actor.userId,
         });
-        if (result.error) throw new StickyDomainError("internal_error", result.error.message, 500, { databaseCode: result.error.code });
-        await getRuntime().db.from("task_activity").insert({
+        if (result.error) throw databaseRefusal(result.error);
+        await recordActivity({
           user_id: actor.userId,
           action: `web.${body.name}`,
           actor_type: "human",
@@ -304,9 +347,7 @@ const app = new Hono<Env>();
           idempotency_key: actor.idempotencyKey,
           metadata: { args: body.args },
         });
-        const changedTaskIds = new Set<string>();
-        if (typeof body.args.p_task_id === "string") changedTaskIds.add(body.args.p_task_id);
-        for (const taskId of changedTaskIds) await reconcileTaskReminder(actor, taskId);
+        if (!undoable && typeof body.args.p_task_id === "string") await syncTaskReminder(actor, body.args.p_task_id);
         return { result: { data: result.data, error: null } };
       }
 
@@ -328,11 +369,15 @@ const app = new Hono<Env>();
         for (const filter of body.filters) query = query.eq(filter.field, filter.value);
         result = await query.select("*");
       }
-      if (result.error) throw new StickyDomainError("internal_error", result.error.message, 500, { databaseCode: result.error.code });
+      if (result.error) throw databaseRefusal(result.error);
       const changedRows = Array.isArray(result.data) ? result.data as Array<Record<string, unknown>> : [];
       await recordWebCommand(actor, body.table, body.action, changedRows);
       if (body.table === "tasks" && body.action !== "delete") {
-        for (const row of changedRows) await reconcileTaskReminder(actor, String(row.id));
+        for (const row of changedRows) await syncTaskReminder(actor, String(row.id));
+      }
+      // A new schedule can move the task's date, and its relative reminder with it.
+      if (body.table === "task_recurrence_rules" && body.action !== "delete") {
+        for (const row of changedRows) await syncTaskReminder(actor, String(row.task_id));
       }
       return { result: { data: result.data, error: null } };
     });
@@ -374,7 +419,7 @@ const app = new Hono<Env>();
     const body = await parseJson(c, createTaskSchema);
     return mutate(c, body, async () => {
       const task = await getRuntime().repository.createTask(actor, body);
-      return { task, reminder: await reconcileTaskReminder(actor, task.id) };
+      return { task, reminder: await syncTaskReminder(actor, task.id) };
     });
   });
   app.patch("/api/v1/tasks/:id", async (c) => {
@@ -382,7 +427,7 @@ const app = new Hono<Env>();
     const body = await parseJson(c, updateTaskSchema);
     return mutate(c, body, async () => {
       const task = await getRuntime().repository.updateTask(actor, c.req.param("id"), body);
-      return { task, reminder: await reconcileTaskReminder(actor, task.id) };
+      return { task, reminder: await syncTaskReminder(actor, task.id) };
     });
   });
   app.post("/api/v1/tasks/:id/move", async (c) => {
@@ -395,7 +440,7 @@ const app = new Hono<Env>();
     const body = await parseJson(c, completeTaskSchema);
     return mutate(c, body, async () => {
       const task = await getRuntime().repository.setTaskCompleted(actor, c.req.param("id"), true, body.version);
-      return { task, reminder: await reconcileTaskReminder(actor, task.id) };
+      return { task, reminder: await syncTaskReminder(actor, task.id) };
     });
   });
   app.post("/api/v1/tasks/:id/restore", async (c) => {
@@ -403,14 +448,16 @@ const app = new Hono<Env>();
     const body = await parseJson(c, completeTaskSchema);
     return mutate(c, body, async () => {
       const task = await getRuntime().repository.setTaskCompleted(actor, c.req.param("id"), false, body.version);
-      return { task, reminder: await reconcileTaskReminder(actor, task.id) };
+      return { task, reminder: await syncTaskReminder(actor, task.id) };
     });
   });
   app.delete("/api/v1/tasks/:id", async (c) => {
     const actor = c.get("actor");
-    const body = await parseJson(c, z.object({ confirmation: destructiveConfirmationSchema }));
+    // For a repeating task, "occurrence" (the default) removes this day only;
+    // "routine" stops it for good and keeps its past days.
+    const body = await parseJson(c, z.object({ confirmation: destructiveConfirmationSchema, scope: deleteTaskScopeSchema.default("occurrence") }));
     requireDestructiveConfirmation(actor, body.confirmation, ["delete", c.req.param("id")]);
-    return mutate(c, body, async () => { await getRuntime().repository.deleteTask(actor, c.req.param("id")); return { deleted: true }; });
+    return mutate(c, body, async () => ({ deleted: true, ...await getRuntime().repository.deleteTask(actor, c.req.param("id"), body.scope) }));
   });
   app.post("/api/v1/tasks/:id/subtasks", async (c) => {
     const actor = c.get("actor"); requireScope(actor, "tasks:write");
@@ -458,7 +505,7 @@ const app = new Hono<Env>();
   });
   app.get("/api/v1/calendar-events", async (c) => {
     const actor = c.get("actor"); requireScope(actor, "calendar:read");
-    const range = calendarRangeSchema.parse({ from: c.req.query("from"), to: c.req.query("to") });
+    const range = calendarRangeSchema.parse({ from: c.req.query("from"), to: c.req.query("to"), timezone: c.req.query("timezone") });
     return success(c, { events: await getRuntime().repository.listCalendarEvents(actor, range) });
   });
   app.get("/api/v1/calendar-events/:id", async (c) => {
@@ -514,7 +561,7 @@ const app = new Hono<Env>();
       const reminder = (await getRuntime().repository.listReminders(actor))
         .find((item) => item.id === c.req.param("id"));
       await getRuntime().repository.deleteReminder(actor, c.req.param("id"));
-      const fallback = reminder ? await reconcileTaskReminder(actor, reminder.taskId) : null;
+      const fallback = reminder ? await syncTaskReminder(actor, reminder.taskId) : null;
       return { deleted: true, reminderId: c.req.param("id"), fallback };
     });
   });
@@ -567,11 +614,11 @@ const app = new Hono<Env>();
     return success(c, { authorizationUrl });
   });
   app.get("/api/v1/integrations/google/lists", async (c) => {
-    const actor = c.get("actor"); requireScope(actor, "integrations:read");
+    const actor = c.get("actor"); requireScope(actor, "integrations:read"); requireScope(actor, "google:read");
     return success(c, { lists: await listGoogleTaskLists(actor) });
   });
   app.get("/api/v1/integrations/google/calendars", async (c) => {
-    const actor = c.get("actor"); requireScope(actor, "integrations:read");
+    const actor = c.get("actor"); requireScope(actor, "integrations:read"); requireScope(actor, "google:read");
     return success(c, { calendars: await listGoogleCalendars(actor) });
   });
   app.post("/api/v1/integrations/google/sync-all", async (c) => {
@@ -602,6 +649,9 @@ const app = new Hono<Env>();
   });
   app.delete("/api/v1/integrations/google", async (c) => {
     const actor = c.get("actor"); requireScope(actor, "integrations:write");
+    if (actor.actorType !== "human" || !actor.accessToken) {
+      throw new StickyDomainError("forbidden", "Only you can disconnect Google, from Sticky Settings.", 403);
+    }
     return mutate(c, {}, async () => {
       const { error } = await getRuntime().db.from("integration_accounts").update({ status: "revoked", encrypted_credentials: null })
         .eq("user_id", actor.userId).in("provider", ["google_workspace", "google_tasks"]);
@@ -646,7 +696,7 @@ const app = new Hono<Env>();
   app.post("/api/v1/credentials", async (c) => {
     const actor = c.get("actor"); requireScope(actor, "credentials:manage");
     const body = await parseJson(c, apiCredentialCreateSchema);
-    return mutate(c, body, async () => {
+    const execution = await idempotent(actor, `${c.req.method}:${c.req.path}`, body, async () => {
       const id = crypto.randomUUID();
       const credential = createCredentialToken(id);
       const { error } = await getRuntime().db.from("api_credentials").insert({ id, user_id: actor.userId, name: body.name, provider: body.provider, provider_user_id: body.providerUserId, token_prefix: credential.tokenPrefix, token_hash: credential.tokenHash, scopes: body.scopes });
@@ -658,7 +708,12 @@ const app = new Hono<Env>();
         scopes: body.scopes,
         mcpUrl: `${process.env.NEXT_PUBLIC_SITE_URL ?? new URL(c.req.url).origin}/api/mcp`,
       };
-    });
+    }, { stored: ({ id, tokenPrefix, scopes }) => ({ id, tokenPrefix, scopes }) });
+    // Sticky keeps only the key's hash, so a repeated request cannot show it again.
+    if (execution.replayed) {
+      throw new StickyDomainError("conflict", "This key was already created and is shown only once. Revoke it and create a new one if you did not save it.", 409, { credentialId: execution.value.id });
+    }
+    return success(c, execution.value);
   });
   app.delete("/api/v1/credentials/:id", async (c) => {
     const actor = c.get("actor"); requireScope(actor, "credentials:manage");

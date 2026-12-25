@@ -32,11 +32,11 @@ This runbook is for deploying Sticky to `sticky.yuvrajkashyap.com`.
   Porkbun needs the Vercel-provided A record.
 - Owner access: `sticky.allowed_emails` contains one active owner row, verified
   after adding update tracking to the allowlist table.
-- Recurrence: model, RLS, UI controls, schedule summaries, completion-driven
-  next occurrence generation, user-controlled overdue catch-up, and a protected
-  Vercel Cron catch-up route are shipped. Production cron activation still needs
+- Recurrence: model, RLS, UI controls, schedule summaries, and a protected
+  Vercel Cron route that creates each scheduled day are shipped. Completing a
+  task never creates the next one, and missed days stay in its history. Production cron activation still needs
   the server-only Supabase secret in Vercel.
-- Preferences: completed pile state, density, color mode, task view filter
+- Preferences: completed pile state, task view filter
   including Today, and task sort mode are persisted in
   `sticky.user_preferences`.
 - Supabase Auth includes Sticky's production and local callbacks. The shared

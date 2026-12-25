@@ -10,7 +10,7 @@ const tasks = [
   { id: "other-done", list_id: "two", user_id: userId, is_completed: true },
 ];
 
-function database(completeDuringRead = false, withChildren = false) {
+function database(completeDuringRead = false, withChildren = false, pausedRule = false) {
   const taskRows = tasks.map((task) => ({ ...task }));
   return createClient("http://localhost:54321", "test-key", {
     global: { fetch: async (input, init) => {
@@ -38,6 +38,14 @@ function database(completeDuringRead = false, withChildren = false) {
         const completed = url.searchParams.get("is_completed");
         rows = children.filter(child => (!ids || ids.includes(child.task_id)) && (!completed || child.is_completed === (completed === "eq.true")));
       }
+      if (table === "task_recurrence_rules" && pausedRule) rows = [
+        { id: "paused", frequency: "daily", paused: true, updated_at: "2026-12-01T00:00:00Z" },
+        { id: "running", frequency: "weekly", paused: false, updated_at: "2026-12-01T00:00:00Z" },
+      ];
+      if (table === "routine_templates") {
+        expect(url.searchParams.get("retired")).toBe("eq.false");
+        rows = ["paused", "running"].map((id) => ({ id, list_id: "one", template: { title: `Routine ${id}`, color: "sun" } }));
+      }
       if (table === "user_preferences") return Response.json({ completed_open_by_list: {} });
       if (table === "user_state") return Response.json({ selected_list_id: "one", search_query: "" });
       if (init?.method === "HEAD") return new Response(null, { headers: { "content-range": `0-0/${rows.length}` } });
@@ -50,6 +58,12 @@ function database(completeDuringRead = false, withChildren = false) {
 }
 
 describe("workspace loading", () => {
+  it("lists paused routines by name and list, and always returns the array", async () => {
+    expect((await readWorkspaceRecords(database(), userId)).pausedRoutines).toEqual([]);
+    expect((await readWorkspaceRecords(database(false, false, true), userId)).pausedRoutines).toEqual([
+      { id: "paused", list_id: "one", title: "Routine paused", color: "sun", frequency: "daily", updated_at: "2026-12-01T00:00:00Z" },
+    ]);
+  });
   it("does not duplicate a task completed between the active and history reads", async () => {
     const records = await readWorkspaceRecords(database(true), userId, ["one"]);
     expect(records.tasks.map((task) => task.id)).toEqual(["active", "done"]);

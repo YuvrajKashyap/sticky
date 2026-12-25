@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { authenticateRequest, getRuntime, hashCredential, parseCredentialToken } from "./runtime";
-import { OAUTH_SCOPES, oauthIssuer, oauthResource, pkceChallenge, validateAuthorization } from "./oauth";
+import { GOOGLE_SCOPES, grantedScopes, OAUTH_SCOPES, REQUESTABLE_SCOPES, oauthIssuer, oauthResource, pkceChallenge, validateAuthorization } from "./oauth";
 import { trustedOAuthClient, trustedOAuthClients, publicOAuthClient, logOAuthCandidate } from "./oauth-clients";
 
 const opaque = () => randomBytes(32).toString("base64url");
@@ -42,29 +42,32 @@ export function createOAuthApp() {
       logOAuthCandidate("register", body.client_name, body.redirect_uris);
       return c.json({ error: "invalid_redirect_uri", error_description: "Use an exact HTTPS or HTTP loopback callback for this public client." }, 400);
     }
-    if (body.scope && body.scope.split(/\s+/).some(scope => !(OAUTH_SCOPES as readonly string[]).includes(scope))) return c.json({ error: "invalid_client_metadata" }, 400);
+    if (body.scope && body.scope.split(/\s+/).some(scope => !REQUESTABLE_SCOPES.includes(scope))) return c.json({ error: "invalid_client_metadata" }, 400);
     return c.json({ client_id: client.id, client_name: client.name, redirect_uris: client.redirectUris,
       token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], scope: OAUTH_SCOPES.join(" ") }, 201);
   });
   app.get("/request", async c => {
     const request = await validateAuthorization(new URL(c.req.url).searchParams);
-    return c.json({ data: { scopes: request.scopes, client: request.clientName } });
+    return c.json({ data: { scopes: grantedScopes(request.scopes, []), googleScopes: GOOGLE_SCOPES, client: request.clientName } });
   });
   app.post("/consent", async c => {
     // Browser authorization is an explicit same-origin, authenticated action.
     if (c.req.header("origin") !== new URL(c.req.url).origin) return c.json({ error: "invalid_request" }, 403);
     const current = await authenticateRequest(c.req.raw, randomUUID());
     if (current.actorType !== "human") return c.json({ error: "access_denied" }, 403);
-    const body = z.object({ query: z.string().max(8192), approve: z.boolean() }).strict().parse(await c.req.json());
+    const body = z.object({ query: z.string().max(8192), approve: z.boolean(),
+      google: z.array(z.enum(GOOGLE_SCOPES)).max(GOOGLE_SCOPES.length).default([]) }).strict().parse(await c.req.json());
     const request = await validateAuthorization(new URLSearchParams(body.query));
     const redirect = new URL(request.redirect_uri);
     redirect.searchParams.set("state", request.state); redirect.searchParams.set("iss", oauthIssuer());
     if (!body.approve) redirect.searchParams.set("error", "access_denied");
     else {
+      const scopes = grantedScopes(request.scopes, body.google);
+      if (!scopes.length) return c.json({ error: "invalid_scope", error_description: "Choose at least one permission." }, 400);
       const code = opaque();
       const { error } = await getRuntime().db.from("oauth_codes").insert({
         code_hash: hashCredential(code), user_id: current.userId, client_id: request.client_id,
-        redirect_uri: request.redirect_uri, resource: request.resource, scopes: request.scopes,
+        redirect_uri: request.redirect_uri, resource: request.resource, scopes,
         challenge: request.code_challenge, expires_at: new Date(Date.now() + 300000).toISOString(),
       });
       if (error) throw error;

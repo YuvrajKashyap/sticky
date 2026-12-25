@@ -8,6 +8,7 @@ import type {
   CreateReminderInput,
   CreateSubtaskInput,
   CreateTaskInput,
+  DeleteTaskScope,
   ListDto,
   RecurrenceRuleDto,
   RecurrenceScheduleInput,
@@ -33,6 +34,7 @@ type QueryError = { code?: string; message: string; details?: string | null };
 function throwQuery(error: QueryError | null, fallback = "Sticky could not save that change."): void {
   if (!error) return;
   if (error.code === "23505") throw conflict("That item already exists.", { database: error.details });
+  if (error.code === "P0002") throw new StickyDomainError("not_found", error.message, 404);
   if (error.code === "22023") throw new StickyDomainError("validation_error", error.message, 422);
   throw new StickyDomainError("internal_error", fallback, 500, { databaseCode: error.code });
 }
@@ -472,32 +474,6 @@ export class StickyRepository {
     await this.writeActivity(activity(actor, "recurrence.deleted", taskId, task.listId));
   }
 
-  async advanceRecurringTask(
-    actor: ActorContext,
-    taskId: string,
-    throughDate: string,
-  ): Promise<{ task: TaskDto; recurrence: RecurrenceRuleDto; skippedCount: number; advanced: boolean }> {
-    void throughDate; // Legacy argument cannot move or manufacture future occurrences.
-    const recurrence = await this.getTaskRecurrence(actor, taskId);
-    if (!recurrence) throw new StickyDomainError("not_found", "That task does not have a recurrence rule.", 404);
-    const reconciled = await this.db.rpc("reconcile_routine_occurrences", { p_request_user_id: actor.userId, p_routine_id: recurrence.id });
-    throwQuery(reconciled.error);
-    return { task: await this.getTask(actor, taskId), recurrence, skippedCount: 0, advanced: Number(reconciled.data) > 0 };
-  }
-
-  async undoRecurringCompletion(
-    actor: ActorContext,
-    completedTaskId: string,
-    generatedTaskId: string,
-  ): Promise<{ task: TaskDto; recurrence: RecurrenceRuleDto }> {
-    const completedTask = await this.getTask(actor, completedTaskId);
-    const recurrence = await this.getTaskRecurrence(actor, completedTaskId);
-    if (!recurrence) throw new StickyDomainError("not_found", "Routine not found.", 404);
-    // generatedTaskId is retained for old clients, never mutated or removed.
-    void generatedTaskId;
-    return { task: await this.setTaskCompleted(actor, completedTaskId, false, completedTask.version), recurrence };
-  }
-
   async duplicateTask(
     actor: ActorContext,
     taskId: string,
@@ -566,14 +542,18 @@ export class StickyRepository {
     }
   }
 
-  async deleteTask(actor: ActorContext, id: string): Promise<void> {
+  /** A repeating task loses only this day unless the caller asks to stop the routine. */
+  async deleteTask(actor: ActorContext, id: string, scope: DeleteTaskScope = "occurrence"): Promise<{ scope: "task" | DeleteTaskScope }> {
     const task = await this.getTask(actor, id);
-    const { error } = await this.db.from("tasks").delete().eq("id", id).eq("user_id", actor.userId);
-    throwQuery(error);
+    const { data, error } = await this.db.rpc("delete_task_with_undo", {
+      p_undo_id: crypto.randomUUID(), p_task_id: id, p_scope: task.routineId ? scope : "task", p_request_user_id: actor.userId,
+    });
+    throwQuery(error, "Sticky could not delete that task.");
     await this.writeActivity(activity(actor, "task.deleted", undefined, undefined, {
       deletedTaskId: id, subjectTitle: task.title,
       listId: task.listId,
     }));
+    return { scope: (data as { kind: "task" | DeleteTaskScope }).kind };
   }
 
   async clearCompletedTasks(actor: ActorContext, listId: string): Promise<string[]> {
@@ -678,26 +658,19 @@ export class StickyRepository {
     await this.writeActivity(activity(actor, "subtask.deleted", subtask.taskId, undefined, { deletedSubtaskId: id, subjectTitle: subtask.title }));
   }
 
-  async createReminder(
-    actor: ActorContext,
-    taskId: string,
-    input: CreateReminderInput,
-    remindAt: Date,
-    options: { isDefault?: boolean } = {},
-  ): Promise<ReminderDto> {
-    await this.getTask(actor, taskId);
-    const { data, error } = await this.db.from("task_reminders").insert({
-      user_id: actor.userId,
-      task_id: taskId,
-      kind: input.kind,
-      remind_at: remindAt.toISOString(),
-      relative_minutes: input.kind === "relative" ? input.relativeMinutes : null,
-      channels: input.channels,
-      is_default: options.isDefault ?? false,
-    }).select("*").single();
-    throwQuery(error);
+  /** Cancel the task's scheduled reminder and save the new one in one transaction. */
+  async replaceReminder(actor: ActorContext, taskId: string, input: CreateReminderInput, remindAt: Date): Promise<ReminderDto> {
+    const { data, error } = await this.db.rpc("replace_task_reminder", {
+      p_task_id: taskId,
+      p_kind: input.kind,
+      p_remind_at: remindAt.toISOString(),
+      p_relative_minutes: input.kind === "relative" ? input.relativeMinutes : null,
+      p_channels: input.channels,
+      p_request_user_id: actor.userId,
+    });
+    throwQuery(error, "Sticky could not save that reminder. Your previous reminder is unchanged.");
     const reminder = mapReminderRow(data as DataRow);
-    await this.writeActivity(activity(actor, options.isDefault ? "reminder.default_created" : "reminder.created", taskId, undefined, {
+    await this.writeActivity(activity(actor, "reminder.created", taskId, undefined, {
       reminderId: reminder.id,
       relativeMinutes: reminder.relativeMinutes,
     }));
@@ -877,8 +850,9 @@ export class StickyRepository {
   }
 
   async listCalendarEvents(actor: ActorContext, range: CalendarRangeInput): Promise<CalendarEventDto[]> {
-    const fromDate = range.from.slice(0, 10);
-    const toDate = range.to.slice(0, 10);
+    // Read one extra day each side; expandCalendarEvents applies the exact local days.
+    const fromDate = new Date(Date.parse(range.from) - 86_400_000).toISOString().slice(0, 10);
+    const toDate = new Date(Date.parse(range.to) + 2 * 86_400_000).toISOString().slice(0, 10);
     const base = () => this.db.from("calendar_events").select("*")
       .eq("user_id", actor.userId).neq("status", "cancelled");
     const [timed, allDay, repeating] = await Promise.all([
@@ -1050,9 +1024,14 @@ export class StickyRepository {
     if (!valid) throw new StickyDomainError("validation_error", "Calendar event must end after it starts.", 422);
   }
 
+  /** The change is already saved here: failing now would make callers repeat it. */
   private async writeActivity(values: Record<string, unknown>): Promise<void> {
-    const { error } = await this.db.from("task_activity").insert(values);
-    throwQuery(error, "Sticky saved the change but could not write its audit event.");
+    try {
+      const { error } = await this.db.from("task_activity").insert(values);
+      if (error) throw error;
+    } catch (error) {
+      console.error("Sticky could not write an activity record", { action: values.action, requestId: values.request_id, error });
+    }
   }
 
 }

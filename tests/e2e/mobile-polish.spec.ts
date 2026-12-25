@@ -8,13 +8,18 @@ test.describe("mobile content geometry", () => {
     await page.goto("/");
   });
 
-  test("sort help never overlaps controls", async ({ page }) => {
+  test("filters and sorting share one row", async ({ page }) => {
+    // The phone size settles just after load, so measure both until they agree.
+    await expect(async () => {
+      const filters = (await page.locator(".task-filter-bar").boundingBox())!;
+      const sorting = (await page.locator(".task-sort-control").boundingBox())!;
+      expect(sorting.x).toBeGreaterThanOrEqual(filters.x + filters.width - 1);
+      expect(Math.abs(sorting.y + sorting.height / 2 - (filters.y + filters.height / 2))).toBeLessThan(6);
+      expect(sorting.x + sorting.width).toBeLessThanOrEqual(390);
+    }).toPass({ timeout: 8_000 });
     await page.locator(".task-sort-control button").nth(1).click();
-    const controls = await page.locator(".task-sort-control").boundingBox();
-    const help = await page.locator(".task-sort-row > span").boundingBox();
-    expect(controls && help).toBeTruthy();
-    expect(help!.y >= controls!.y + controls!.height || help!.x >= controls!.x + controls!.width).toBe(true);
-    await page.screenshot({ path: ".tmp-mobile-board-polish.png" });
+    await expect(page.locator(".task-sort-control button").nth(1)).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: "test-results/mobile-board-polish.png" });
   });
 
   test("calendar shows complete weeks and scrolls to its agenda", async ({ page }) => {
@@ -22,19 +27,19 @@ test.describe("mobile content geometry", () => {
     const grid = page.locator(".calendar-grid");
     await expect(grid).toBeVisible();
     expect(await grid.evaluate(el => el.clientHeight >= el.scrollHeight - 1)).toBe(true);
-    await page.screenshot({ path: ".tmp-mobile-calendar-polish.png" });
+    await page.screenshot({ path: "test-results/mobile-calendar-polish.png" });
     await page.locator(".calendar-cell-header").last().click();
     await expect(page.locator(".calendar-agenda-header")).toBeInViewport();
-    await page.screenshot({ path: ".tmp-mobile-agenda-polish.png" });
+    await page.screenshot({ path: "test-results/mobile-agenda-polish.png" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
   test("overview stays closable after scrolling to the horizon", async ({ page }) => {
     await page.getByRole("button", { name: "Open command deck overview" }).click();
-    await page.screenshot({ path: ".tmp-mobile-overview-polish.png" });
+    await page.screenshot({ path: "test-results/mobile-overview-polish.png" });
     await page.locator(".deck-horizon").scrollIntoViewIfNeeded();
     await expect(page.getByRole("button", { name: "Close command deck" })).toBeInViewport();
-    await page.screenshot({ path: ".tmp-mobile-overview-scrolled.png" });
+    await page.screenshot({ path: "test-results/mobile-overview-scrolled.png" });
     await page.getByRole("button", { name: "Close command deck" }).click();
     await expect(page.getByRole("dialog", { name: "Command deck overview" })).toHaveCount(0);
   });
@@ -57,7 +62,7 @@ test.describe("mobile content geometry", () => {
     await expect(page.locator(".board-pager-dot.active")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Show calendar view" })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: ".tmp-mobile-short-board.png" });
+    await page.screenshot({ path: "test-results/mobile-short-board.png" });
   });
 
   test("landscape keeps the board wide and restores other screens after rotation", async ({ page }) => {
@@ -67,7 +72,7 @@ test.describe("mobile content geometry", () => {
     const first = await page.locator(".board-column").first().boundingBox();
     expect(first!.width).toBeLessThan(350);
     await expect(page.locator(".board-column").nth(1)).toBeInViewport();
-    await page.screenshot({ path: ".tmp-landscape-board.png" });
+    await page.screenshot({ path: "test-results/landscape-board.png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Open command deck overview" }).click();
     await page.setViewportSize({ width: 844, height: 390 });
@@ -77,7 +82,7 @@ test.describe("mobile content geometry", () => {
     const agenda = await page.locator(".calendar-agenda").boundingBox();
     expect(agenda!.x).toBeGreaterThanOrEqual(month!.x + month!.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: ".tmp-landscape-calendar.png" });
+    await page.screenshot({ path: "test-results/landscape-calendar.png" });
     await page.setViewportSize({ width: 932, height: 430 });
     await expect(page.locator(".sticky-app")).toHaveClass(/phone-landscape/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

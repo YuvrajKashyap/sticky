@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { readAllPages, type DataRow } from "@sticky/data";
 import type { ActorContext } from "@sticky/contracts";
-import { reconcileTaskReminder } from "../../../../../apps/api/src/services/reminder-policy";
+import { repairDailyAgendaWorkflows } from "../../../../../apps/api/src/services/daily-agenda-settings";
+import { reconcileTaskReminder, recoverReminders } from "../../../../../apps/api/src/services/reminder-policy";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type WorkerError = {
   taskId: string;
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
   }
 
   const limit = parseLimit(request.nextUrl.searchParams.get("limit"));
-  const owners = await supabase.from("users").select("id").order("id").limit(limit);
+  const owners = await supabase.from("users").select("id").eq("is_active", true).order("id").limit(limit);
   if (owners.error) return jsonResponse({ ok: false, error: "Could not load routine owners." }, 500);
   const errors: WorkerError[] = [];
   let generated = 0;
@@ -93,5 +94,21 @@ export async function GET(request: NextRequest) {
       catch { errors.push({ taskId: String(task.id), message: "Could not reconcile reminder." }); }
     }
   }
-  return jsonResponse({ ok: errors.length === 0, generated, errors }, errors.length ? 207 : 200);
+  // Independent daily chores: one failing must not skip the others.
+  const chore = async (name: string, run: () => Promise<unknown>) => {
+    try { return await run(); }
+    catch (error) {
+      console.error(`Sticky daily ${name} failed`, { error });
+      errors.push({ taskId: name, message: `The daily ${name} step failed.` });
+      return null;
+    }
+  };
+  const remindersRecovered = await chore("reminder recovery", () => recoverReminders({ limit: 200 }));
+  const agendas = await chore("agenda check", repairDailyAgendaWorkflows);
+  const cleaned = await chore("cleanup", async () => {
+    const { data, error } = await supabase.rpc("cleanup_expired_records");
+    if (error) throw error;
+    return data;
+  });
+  return jsonResponse({ ok: errors.length === 0, generated, remindersRecovered, agendas, cleaned, errors }, errors.length ? 207 : 200);
 }

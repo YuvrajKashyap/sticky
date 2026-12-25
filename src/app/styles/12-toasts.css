@@ -1,0 +1,92 @@
+/* ----------------------------------------------------------------------
+   12 · Toasts
+   ---------------------------------------------------------------------- */
+
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(360px, calc(calc(100 * var(--vw)) - 36px));
+}
+
+/* Beside an open side panel, so Undo never sits on the panel's own buttons. */
+@media (min-width: 861px) {
+  .details-open .toast-stack {
+    right: calc(min(400px, 92 * var(--vw)) + 18px);
+  }
+}
+
+@media (min-width: 1281px) {
+  .details-open .toast-stack {
+    right: calc(var(--workspace-details-width) + 18px);
+  }
+}
+
+.toast {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: var(--paper-ring), var(--shadow-float);
+  border-top: 2px solid var(--accent);
+}
+
+.toast > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toast strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.toast p {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.toast > button:not(.toast-close) {
+  flex: none;
+  align-self: center;
+  padding: 7px 13px;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 0.78rem;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  transition: background var(--speed-fast) var(--ease-out), transform var(--speed-fast) var(--ease-out);
+}
+
+.toast > button:not(.toast-close):hover {
+  background: var(--accent-soft-2);
+  transform: translateY(-1px);
+}
+
+.toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  color: var(--ink-faint);
+}
+
+.toast-close:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}

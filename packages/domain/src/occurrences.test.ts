@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { occurrenceStatus, routineStatistics, isActiveOccurrence } from "./occurrences";
+import { occurrenceLocalDay, occurrenceStatus, routineStatistics, isActiveOccurrence } from "./occurrences";
 
 describe("dated routine occurrences", () => {
   const monday = { routineId: "routine", scheduledDate: "2026-10-19", occurrenceStatus: "pending" as const, timezone: "America/Chicago", isCompleted: false };
@@ -15,6 +15,11 @@ describe("dated routine occurrences", () => {
     const day = { ...monday, scheduledDate: "2026-11-01" };
     expect(occurrenceStatus(day, new Date("2026-11-02T05:59:59Z"))).toBe("pending");
     expect(occurrenceStatus(day, new Date("2026-11-02T06:00:00Z"))).toBe("not_completed");
+  });
+  it("falls back to Chicago when one record holds a damaged timezone", () => {
+    const late = new Date("2026-10-20T04:30:00Z");
+    expect(occurrenceLocalDay("Mars/Olympus", late)).toBe("2026-10-19");
+    expect(occurrenceLocalDay("UTC", late)).toBe("2026-10-20");
   });
   it("excludes pending, skipped, unknown and future days from the completion denominator", () => {
     const rows = [

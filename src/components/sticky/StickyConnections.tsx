@@ -1,9 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bird, Bot, CalendarSync, Check, Clock3, Copy, ExternalLink, KeyRound, RefreshCw, Send, Unplug, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AlertTriangle, Bird, Bot, CalendarSync, Check, Clock3, ExternalLink, RefreshCw, Send, Unplug, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { AgentActivity } from "./AgentActivity";
+import { CopyButton, DisconnectConfirm, NewConnectionForm } from "./ConnectionActions";
+import type { ConnectionNotice } from "./google-return";
+import { useDialogFocus } from "./useDialogFocus";
 import { createStickyPlatformClient } from "@/lib/sticky/api-client";
 
 type Credential = { id: string; name: string; provider: string; provider_user_id: string | null; token_prefix: string; last_used_at: string | null; revoked_at: string | null };
@@ -24,6 +27,12 @@ type DailyAgendaSettings = {
 };
 
 const AGENT_SCOPES = ["tasks:read", "tasks:write", "tasks:destructive", "calendar:read", "calendar:write", "calendar:destructive"];
+/** Google is a separate source, so a key reaches it only when asked to. */
+const GOOGLE_SCOPES = ["google:read", "google:write", "google:destructive"];
+
+function newKey(name: string, provider: string, withGoogle: boolean) {
+  return JSON.stringify({ name, provider, providerUserId: null, scopes: withGoogle ? [...AGENT_SCOPES, ...GOOGLE_SCOPES] : AGENT_SCOPES });
+}
 
 function nextAgendaLabel(settings: DailyAgendaSettings | undefined) {
   if (!settings?.enabled) return "Off";
@@ -38,17 +47,28 @@ function nextAgendaLabel(settings: DailyAgendaSettings | undefined) {
   }).format(new Date(settings.nextRunAt));
 }
 
-export function StickyConnections({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function StickyConnections({ open, onClose, notice = null }: { open: boolean; onClose: () => void; notice?: ConnectionNotice | null }) {
   const client = useMemo(() => createStickyPlatformClient(), []);
   const queryClient = useQueryClient();
   const [pokeConnection, setPokeConnection] = useState<McpConnection | null>(null);
   const [codexConnection, setCodexConnection] = useState<McpConnection | null>(null);
   const [littlebirdConnection, setLittlebirdConnection] = useState<McpConnection | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState(notice);
+  const setStatusMessage = (text: string | null) => setStatus(text ? { text, failed: false } : null);
+  const reportFailure = (error: Error) => setStatus({ text: error.message, failed: true });
+  // Which connection is one more press away from being cut off.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setConfirming(null);
+    onClose();
+  };
+  useDialogFocus(panelRef, open, () => (confirming ? setConfirming(null) : close()), closeRef);
   const disconnectChatGPT = useMutation({
     mutationFn: (id: string) => client!.request(`/api/v1/credentials/${id}`, { method: "DELETE", body: "{}" }),
-    onSuccess: () => { setStatusMessage("This client's OAuth access revoked, including refresh access. Other connections are unchanged."); void queryClient.invalidateQueries({ queryKey: ["credentials"] }); },
-    onError: (error) => setStatusMessage(error.message),
+    onSuccess: () => { setStatusMessage("That client is disconnected. Other connections are unchanged."); void queryClient.invalidateQueries({ queryKey: ["credentials"] }); },
+    onError: reportFailure,
   });
   const [googleSyncStep, setGoogleSyncStep] = useState<0 | 1 | 2>(0);
   const [dailyAgendaDraft, setDailyAgendaDraft] = useState<{ enabled: boolean; time: string; timezone: string } | null>(null);
@@ -79,16 +99,16 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
   };
 
   const createPokeCredential = useMutation({
-    mutationFn: () => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
+    mutationFn: (withGoogle: boolean) => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
       method: "POST",
-      body: JSON.stringify({ name: "Poke", provider: "poke", providerUserId: null, scopes: AGENT_SCOPES }),
+      body: newKey("Poke", "poke", withGoogle),
     }),
     onSuccess: ({ token, mcpUrl }) => {
       setPokeConnection({ token, mcpUrl });
       setStatusMessage("Your private Poke connection is ready.");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const disconnectPoke = useMutation({
     mutationFn: (id: string) => client!.request(`/api/v1/credentials/${id}`, { method: "DELETE", body: "{}" }),
@@ -97,19 +117,19 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
       setStatusMessage("Poke disconnected from Sticky.");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const createCodexCredential = useMutation({
-    mutationFn: () => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
+    mutationFn: (withGoogle: boolean) => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
       method: "POST",
-      body: JSON.stringify({ name: "Codex", provider: "codex", providerUserId: null, scopes: AGENT_SCOPES }),
+      body: newKey("Codex", "codex", withGoogle),
     }),
     onSuccess: ({ token, mcpUrl }) => {
       setCodexConnection({ token, mcpUrl });
       setStatusMessage("Your private Codex connection is ready. Copy the key below, then return to Codex and say \"copied.\"");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const disconnectCodex = useMutation({
     mutationFn: (id: string) => client!.request(`/api/v1/credentials/${id}`, { method: "DELETE", body: "{}" }),
@@ -118,19 +138,19 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
       setStatusMessage("Codex disconnected from Sticky.");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const createLittlebirdCredential = useMutation({
-    mutationFn: () => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
+    mutationFn: (withGoogle: boolean) => client!.request<{ token: string; mcpUrl: string }>("/api/v1/credentials", {
       method: "POST",
-      body: JSON.stringify({ name: "Littlebird", provider: "littlebird", providerUserId: null, scopes: AGENT_SCOPES }),
+      body: newKey("Littlebird", "littlebird", withGoogle),
     }),
     onSuccess: ({ token, mcpUrl }) => {
       setLittlebirdConnection({ token, mcpUrl });
       setStatusMessage("Your private Littlebird connection is ready.");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const disconnectLittlebird = useMutation({
     mutationFn: (id: string) => client!.request(`/api/v1/credentials/${id}`, { method: "DELETE", body: "{}" }),
@@ -139,7 +159,7 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
       setStatusMessage("Littlebird disconnected from Sticky.");
       void queryClient.invalidateQueries({ queryKey: ["credentials"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const saveDailyAgenda = useMutation({
     mutationFn: () => client!.request<DailyAgendaSettings>("/api/v1/daily-agenda", {
@@ -153,7 +173,7 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
         ? `Daily agenda scheduled for ${settings.time} in ${settings.timezone}.`
         : "Daily agenda turned off.");
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const testDailyAgenda = useMutation({
     mutationFn: async () =>
@@ -168,12 +188,12 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
         ? `Poke accepted the test agenda with ${due} due, ${result.counts?.upcomingItems ?? 0} upcoming, and ${active} active undated item${active === 1 ? "" : "s"}.`
         : "Poke did not accept the test agenda.");
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const connectGoogle = useMutation({
     mutationFn: () => client!.request<{ authorizationUrl: string }>("/api/v1/integrations/google/connect", { method: "POST", body: "{}" }),
     onSuccess: ({ authorizationUrl }) => window.location.assign(authorizationUrl),
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const disconnectGoogle = useMutation({
     mutationFn: () => client!.request("/api/v1/integrations/google", { method: "DELETE", body: "{}" }),
@@ -181,7 +201,7 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
       setStatusMessage("Google disconnected. Sticky remained unchanged.");
       void queryClient.invalidateQueries({ queryKey: ["integrations"] });
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
   const syncAllGoogle = useMutation({
     mutationFn: () => client!.request<{ importedLists: number; importedCalendars: number; automaticBackgroundSync: false }>("/api/v1/integrations/google/sync-all", {
@@ -196,7 +216,7 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
       setGoogleSyncStep(0);
       setStatusMessage(`Imported ${importedLists} Google list${importedLists === 1 ? "" : "s"} and ${importedCalendars} calendar${importedCalendars === 1 ? "" : "s"}. Automatic syncing remains off.`);
     },
-    onError: (error) => setStatusMessage(error.message),
+    onError: reportFailure,
   });
 
   if (!open) return null;
@@ -216,14 +236,21 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
     setStatusMessage("Poke integrations opened. Choose Sticky Focused Workspace, then click Refresh Connection to resync its tools.");
   };
 
+  const reportCopyFailure = () => setStatus({ text: "Sticky could not copy that. Select the text and copy it yourself.", failed: true });
+  const askToDisconnect = (target: string) => {
+    setStatus(null);
+    setConfirming(target);
+  };
+  const cancelDisconnect = () => setConfirming(null);
+
   const oauthClients = credentials.data?.credentials.filter(item => item.provider === "chatgpt_oauth" && !item.revoked_at) ?? [];
 
   return (
-    <div className="dialog-backdrop connections-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="connections-panel" role="dialog" aria-modal="true" aria-label="Connections and notifications">
+    <div className="dialog-backdrop connections-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <section ref={panelRef} tabIndex={-1} className="connections-panel" role="dialog" aria-modal="true" aria-label="Connections and notifications">
         <header className="connections-head">
           <div><span>Settings</span><h3>Connections</h3></div>
-          <button type="button" className="icon-chip" onClick={onClose} aria-label="Close connections"><X size={18} /></button>
+          <button ref={closeRef} type="button" className="icon-chip" onClick={close} aria-label="Close connections"><X size={18} /></button>
         </header>
 
         <AgentActivity client={client} credentials={credentials.data?.credentials ?? []} />
@@ -236,7 +263,7 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
           </div>
           <div className="connection-token connection-oauth-url">
             <code>https://sticky.yuvrajkashyap.com/api/mcp</code>
-            <button type="button" onClick={() => void navigator.clipboard.writeText("https://sticky.yuvrajkashyap.com/api/mcp").then(() => setStatusMessage("Server URL copied."))} aria-label="Copy MCP server URL"><Copy size={15} /></button>
+            <CopyButton text="https://sticky.yuvrajkashyap.com/api/mcp" label="Copy MCP server URL" iconOnly onFailure={reportCopyFailure} />
           </div>
           {oauthClients.length ? (
             <ul className="connection-oauth-clients">
@@ -244,7 +271,16 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
                 <li key={item.id}>
                   <i className={item.last_used_at ? "live" : ""} aria-hidden="true" />
                   <div className="connection-copy"><strong>{item.name}</strong><small>{item.last_used_at ? "OAuth access used" : "Authorized · awaiting first use"}</small></div>
-                  <button className="connection-secondary" disabled={disconnectChatGPT.isPending} onClick={() => disconnectChatGPT.mutate(item.id)}><Unplug size={14} />Disconnect {item.name === "ChatGPT / dot" ? "ChatGPT" : item.name}</button>
+                  <button className="connection-secondary" type="button" aria-expanded={confirming === item.id} disabled={disconnectChatGPT.isPending} onClick={() => askToDisconnect(item.id)}><Unplug size={14} />Disconnect {item.name === "ChatGPT / dot" ? "ChatGPT" : item.name}</button>
+                  {confirming === item.id ? (
+                    <DisconnectConfirm
+                      name={item.name === "ChatGPT / dot" ? "ChatGPT" : item.name}
+                      effect="It loses access to Sticky right away and has to be approved again to come back."
+                      pending={disconnectChatGPT.isPending}
+                      onCancel={cancelDisconnect}
+                      onConfirm={() => disconnectChatGPT.mutate(item.id, { onSettled: cancelDisconnect })}
+                    />
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -261,17 +297,26 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
               <button type="button" className="connection-refresh-button" onClick={openPokeRefresh} aria-label="Refresh Poke connection in Poke">
                 <RefreshCw size={15} />Refresh
               </button>
-              <button type="button" className="connection-icon-button" onClick={() => disconnectPoke.mutate(pokeCredential.id)} aria-label="Disconnect Poke"><Unplug size={16} /></button>
+              <button type="button" className="connection-icon-button" aria-expanded={confirming === "poke"} onClick={() => askToDisconnect("poke")} aria-label="Disconnect Poke"><Unplug size={16} /></button>
             </div>
           ) : null}
         </div>
-        {!pokeCredential ? <div className="connection-inline-form"><button type="button" className="connection-primary" disabled={createPokeCredential.isPending} onClick={() => createPokeCredential.mutate()}><KeyRound size={15} />{createPokeCredential.isPending ? "Creating..." : "Create private connection"}</button></div> : null}
+        {confirming === "poke" && pokeCredential ? (
+          <DisconnectConfirm
+            name="Poke"
+            effect="Its key stops working right away. Reconnecting needs a new key. Reminders and the daily agenda stop reaching you through Poke."
+            pending={disconnectPoke.isPending}
+            onCancel={cancelDisconnect}
+            onConfirm={() => disconnectPoke.mutate(pokeCredential.id, { onSettled: cancelDisconnect })}
+          />
+        ) : null}
+        {!pokeCredential ? <NewConnectionForm label="Create private connection" pending={createPokeCredential.isPending} onCreate={(withGoogle) => createPokeCredential.mutate(withGoogle)} /> : null}
         {pokeConnection ? (
           <div className="connection-setup">
             <p>Use this once to add Sticky Focused Workspace to Poke. Connect Google separately in Poke for normal Google work; this adds Sticky plus the confirmed bulk-transfer bridge. The key will not be shown again.</p>
-            <div className="connection-token"><code>{pokeConnection.token}</code><button type="button" onClick={() => void navigator.clipboard.writeText(pokeConnection.token)} aria-label="Copy Poke connection key"><Copy size={15} /></button></div>
+            <div className="connection-token"><code>{pokeConnection.token}</code><CopyButton text={pokeConnection.token} label="Copy Poke connection key" iconOnly onFailure={reportCopyFailure} /></div>
             <div className="connection-setup-actions">
-              <button type="button" className="connection-secondary" onClick={() => void navigator.clipboard.writeText(pokeConnection.mcpUrl)}><Copy size={15} />Copy server URL</button>
+              <CopyButton text={pokeConnection.mcpUrl} label="Copy server URL" className="connection-secondary" onFailure={reportCopyFailure} />
               <button type="button" className="connection-primary" onClick={() => { if (pokeConnectUrl) window.open(pokeConnectUrl, "_blank", "noopener,noreferrer"); }}><ExternalLink size={15} />Connect in Poke</button>
             </div>
           </div>
@@ -281,39 +326,32 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
           <span className="connection-icon codex"><Bot size={20} /></span>
           <div className="connection-copy">
             <strong>Codex</strong>
-            <small>{codexConnected ? "Connected to separate Sticky and live Google tools" : codexCredential ? "Connection key created" : "Let Codex read and manage Sticky plus live Google"}</small>
+            <small>{codexConnected ? "Connected to Sticky" : codexCredential ? "Connection key created" : "Let Codex read and manage your Sticky tasks and calendar"}</small>
           </div>
-          {codexCredential ? <button type="button" className="connection-icon-button" onClick={() => disconnectCodex.mutate(codexCredential.id)} aria-label="Disconnect Codex"><Unplug size={16} /></button> : null}
+          {codexCredential ? <button type="button" className="connection-icon-button" aria-expanded={confirming === "codex"} onClick={() => askToDisconnect("codex")} aria-label="Disconnect Codex"><Unplug size={16} /></button> : null}
         </div>
+        {confirming === "codex" && codexCredential ? (
+          <DisconnectConfirm
+            name="Codex"
+            effect="Its key stops working right away. Reconnecting needs a new key."
+            pending={disconnectCodex.isPending}
+            onCancel={cancelDisconnect}
+            onConfirm={() => disconnectCodex.mutate(codexCredential.id, { onSettled: cancelDisconnect })}
+          />
+        ) : null}
         {!codexCredential ? (
-          <div className="connection-inline-form">
-            <button type="button" className="connection-primary" disabled={createCodexCredential.isPending} onClick={() => createCodexCredential.mutate()}>
-              <KeyRound size={15} />{createCodexCredential.isPending ? "Creating..." : "Create Codex connection"}
-            </button>
-          </div>
+          <NewConnectionForm label="Create Codex connection" pending={createCodexCredential.isPending} onCreate={(withGoogle) => createCodexCredential.mutate(withGoogle)} />
         ) : null}
         {codexConnection ? (
           <div className="connection-setup">
-            <p>This key gives Codex separate Sticky and live Google tools without importing either system into the other. Copy it once, return to your Codex task, and say <strong>copied</strong>. Codex will finish the private setup on this computer; the key will not be shown again.</p>
+            <p>This key lets Codex work in Sticky, and in Google only if you allowed it. Neither is ever imported into the other. Copy it once, return to your Codex task, and say <strong>copied</strong>. Codex will finish the private setup on this computer; the key will not be shown again.</p>
             <div className="connection-token">
               <code>{codexConnection.token}</code>
-              <button
-                type="button"
-                onClick={() => void navigator.clipboard.writeText(codexConnection.token).then(
-                  () => setStatusMessage("Codex key copied. Return to your Codex task and say \"copied.\""),
-                  () => setStatusMessage("Sticky could not copy the key. Select it manually before leaving this screen."),
-                )}
-                aria-label="Copy Codex connection key"
-              >
-                <Copy size={15} />
-              </button>
+              <CopyButton text={codexConnection.token} label="Copy Codex connection key" iconOnly onFailure={reportCopyFailure} />
             </div>
             <div className="connection-setup-actions">
-              <button type="button" className="connection-primary" onClick={() => void navigator.clipboard.writeText(codexConnection.token).then(
-                () => setStatusMessage("Codex key copied. Return to your Codex task and say \"copied.\""),
-                () => setStatusMessage("Sticky could not copy the key. Select it manually before leaving this screen."),
-              )}><Copy size={15} />Copy key for Codex</button>
-              <button type="button" className="connection-secondary" onClick={() => void navigator.clipboard.writeText(codexConnection.mcpUrl)}><Copy size={15} />Copy server URL</button>
+              <CopyButton text={codexConnection.token} label="Copy key for Codex" className="connection-primary" onFailure={reportCopyFailure} onCopied={() => setStatusMessage("Codex key copied. Return to your Codex task and say \"copied.\"")} />
+              <CopyButton text={codexConnection.mcpUrl} label="Copy server URL" className="connection-secondary" onFailure={reportCopyFailure} />
             </div>
           </div>
         ) : null}
@@ -390,17 +428,26 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
 
         <div className="connection-row">
           <span className="connection-icon push"><Bird size={20} /></span>
-          <div className="connection-copy"><strong>Littlebird</strong><small>{littlebirdConnected ? "Connected to separate Sticky and Google tools" : littlebirdCredential ? "Connection key created" : "Give your memory assistant separate access to both"}</small></div>
-          {littlebirdCredential ? <button type="button" className="connection-icon-button" onClick={() => disconnectLittlebird.mutate(littlebirdCredential.id)} aria-label="Disconnect Littlebird"><Unplug size={16} /></button> : null}
+          <div className="connection-copy"><strong>Littlebird</strong><small>{littlebirdConnected ? "Connected to Sticky" : littlebirdCredential ? "Connection key created" : "Give your memory assistant access to Sticky"}</small></div>
+          {littlebirdCredential ? <button type="button" className="connection-icon-button" aria-expanded={confirming === "littlebird"} onClick={() => askToDisconnect("littlebird")} aria-label="Disconnect Littlebird"><Unplug size={16} /></button> : null}
         </div>
-        {!littlebirdCredential ? <div className="connection-inline-form"><button type="button" className="connection-primary" disabled={createLittlebirdCredential.isPending} onClick={() => createLittlebirdCredential.mutate()}><KeyRound size={15} />{createLittlebirdCredential.isPending ? "Creating..." : "Create Littlebird connection"}</button></div> : null}
+        {confirming === "littlebird" && littlebirdCredential ? (
+          <DisconnectConfirm
+            name="Littlebird"
+            effect="Its key stops working right away. Reconnecting needs a new key."
+            pending={disconnectLittlebird.isPending}
+            onCancel={cancelDisconnect}
+            onConfirm={() => disconnectLittlebird.mutate(littlebirdCredential.id, { onSettled: cancelDisconnect })}
+          />
+        ) : null}
+        {!littlebirdCredential ? <NewConnectionForm label="Create Littlebird connection" pending={createLittlebirdCredential.isPending} onCreate={(withGoogle) => createLittlebirdCredential.mutate(withGoogle)} /> : null}
         {littlebirdConnection ? (
           <div className="connection-setup">
             <p>In Littlebird, open Settings → Integrations → Add custom MCP server. Use this URL and bearer token once; the token will not be shown again.</p>
-            <div className="connection-token"><code>{littlebirdConnection.token}</code><button type="button" onClick={() => void navigator.clipboard.writeText(littlebirdConnection.token)} aria-label="Copy Littlebird connection key"><Copy size={15} /></button></div>
+            <div className="connection-token"><code>{littlebirdConnection.token}</code><CopyButton text={littlebirdConnection.token} label="Copy Littlebird connection key" iconOnly onFailure={reportCopyFailure} /></div>
             <div className="connection-setup-actions">
-              <button type="button" className="connection-secondary" onClick={() => void navigator.clipboard.writeText(littlebirdConnection.mcpUrl)}><Copy size={15} />Copy server URL</button>
-              <button type="button" className="connection-primary" onClick={() => void navigator.clipboard.writeText(`Name: Sticky\nServer URL: ${littlebirdConnection.mcpUrl}\nAuthorization: Bearer ${littlebirdConnection.token}`)}><Copy size={15} />Copy complete setup</button>
+              <CopyButton text={littlebirdConnection.mcpUrl} label="Copy server URL" className="connection-secondary" onFailure={reportCopyFailure} />
+              <CopyButton text={`Name: Sticky\nServer URL: ${littlebirdConnection.mcpUrl}\nAuthorization: Bearer ${littlebirdConnection.token}`} label="Copy complete setup" className="connection-primary" onFailure={reportCopyFailure} />
               <button type="button" className="connection-secondary" onClick={() => window.open("https://littlebird.ai/all-integrations", "_blank", "noopener,noreferrer")}><ExternalLink size={15} />Littlebird integrations</button>
             </div>
           </div>
@@ -409,8 +456,17 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
         <div className="connection-row">
           <span className="connection-icon push"><CalendarSync size={20} /></span>
           <div className="connection-copy"><strong>Google Workspace</strong><small>{googleAccount ? `${googleAccount.provider_email || "Connected"} · guarded transfers and custom agents · never auto-imported` : googleConfigured ? "Connect for guarded transfers and non-Poke agents" : "OAuth keys need to be added in Vercel"}</small></div>
-          {googleAccount ? <button type="button" className="connection-icon-button" onClick={() => disconnectGoogle.mutate()} aria-label="Disconnect Google"><Unplug size={16} /></button> : null}
+          {googleAccount ? <button type="button" className="connection-icon-button" aria-expanded={confirming === "google"} onClick={() => askToDisconnect("google")} aria-label="Disconnect Google"><Unplug size={16} /></button> : null}
         </div>
+        {confirming === "google" && googleAccount ? (
+          <DisconnectConfirm
+            name="Google"
+            effect="Your agents lose access to Google Tasks and Calendar. Nothing in Google or Sticky is deleted."
+            pending={disconnectGoogle.isPending}
+            onCancel={cancelDisconnect}
+            onConfirm={() => disconnectGoogle.mutate(undefined, { onSettled: cancelDisconnect })}
+          />
+        ) : null}
         {!googleAccount ? <div className="connection-inline-form"><button type="button" className="connection-primary" disabled={!googleConfigured || connectGoogle.isPending} onClick={() => connectGoogle.mutate()}><ExternalLink size={15} />{connectGoogle.isPending ? "Opening…" : "Connect Google"}</button></div> : null}
         {googleAccount ? (
           <div className="connection-setup">
@@ -445,7 +501,12 @@ export function StickyConnections({ open, onClose }: { open: boolean; onClose: (
           </div>
         ) : null}
 
-        {statusMessage ? <div className="connection-status" role="status"><Check size={15} /><span>{statusMessage}</span></div> : null}
+        {status ? (
+          <div className={`connection-status${status.failed ? " failed" : ""}`} role={status.failed ? "alert" : "status"}>
+            {status.failed ? <AlertTriangle size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+            <span>{status.text}</span>
+          </div>
+        ) : null}
       </section>
     </div>
   );

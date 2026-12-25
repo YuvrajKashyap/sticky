@@ -1,10 +1,9 @@
 import { nextDailyAgendaOccurrence } from "@sticky/domain";
 import { readAllPages } from "@sticky/data";
 import { getRuntime } from "../runtime";
-import { pokeNotificationInstruction, sendPokeMessage } from "./notifications";
+import { claimDelivery, pokeNotificationInstruction, sendPokeMessage } from "./notifications";
 
 const MAX_ITEMS_PER_SECTION = 50;
-const DELIVERY_STALE_AFTER_MS = 5 * 60_000;
 
 type AgendaTask = {
   id: string;
@@ -42,6 +41,8 @@ type UpcomingAgendaItem = {
 export type DailyAgendaItems = {
   dueTasks: AgendaTask[];
   dueSubtasks: AgendaSubtask[];
+  overdueTasks: AgendaTask[];
+  overdueSubtasks: AgendaSubtask[];
   upcomingItems: UpcomingAgendaItem[];
   undatedTasks: AgendaTask[];
   undatedSubtasks: AgendaSubtask[];
@@ -133,6 +134,19 @@ export function buildDailyAgendaMessage(
     }
   }
 
+  const overdueLines = [
+    ...items.overdueTasks.map((task) => ({ date: task.dueDate!, line: `• ${upcomingDateLabel(task.dueDate!)} · ${cleanLine(task.listName)} - ${cleanLine(task.title)}${timeLabel(task.dueTime)}` })),
+    ...items.overdueSubtasks.map((subtask) => ({ date: subtask.dueDate!, line: `• ${upcomingDateLabel(subtask.dueDate!)} · ${cleanLine(subtask.listName)} - ${cleanLine(subtask.parentTitle)}\n  ↳ ${cleanLine(subtask.title)}` })),
+  ].sort((first, second) => first.date.localeCompare(second.date)).map((item) => item.line);
+  lines.push("", `OVERDUE (${overdueLines.length})`);
+  if (overdueLines.length === 0) {
+    lines.push("Nothing is overdue.");
+  } else {
+    lines.push(...overdueLines.slice(0, MAX_ITEMS_PER_SECTION));
+    const hidden = overdueLines.length - MAX_ITEMS_PER_SECTION;
+    if (hidden > 0) lines.push(`+ ${hidden} more overdue item${hidden === 1 ? "" : "s"} in Sticky`);
+  }
+
   const undatedCount = items.undatedTasks.length + items.undatedSubtasks.length;
   lines.push("", `ACTIVE WITHOUT A DUE DATE (${undatedCount})`);
   if (undatedCount === 0) {
@@ -193,7 +207,9 @@ export function selectDailyAgendaItems(
 ): DailyAgendaItems {
   const listNames = new Map(lists.map((list) => [String(list.id), cleanLine(list.name)]));
   const listOrder = new Map(lists.map((list, index) => [String(list.id), Number(list.sort_order ?? index)]));
-  const activeTasks = tasks.filter((task) => listNames.has(String(task.list_id)));
+  // A routine's missed or paused days are history, not work left to do.
+  const activeTasks = tasks.filter((task) => listNames.has(String(task.list_id))
+    && (task.routine_id == null || task.occurrence_status === "pending"));
   const tasksById = new Map(activeTasks.map((task) => [String(task.id), task]));
   const mapTask = (task: Record<string, unknown>): AgendaTask => ({
     id: String(task.id),
@@ -209,6 +225,10 @@ export function selectDailyAgendaItems(
     .filter((task) => task.due_date === date)
     .map((task) => mapTask(task))
     .sort((first, second) => compareAgendaItems(first, second, listOrder));
+  const overdueTasks = activeTasks
+    .filter((task) => task.due_date != null && String(task.due_date) < date)
+    .map((task) => mapTask(task))
+    .sort((first, second) => first.dueDate!.localeCompare(second.dueDate!) || compareAgendaItems(first, second, listOrder));
   const undatedTasks = activeTasks
     .filter((task) => task.due_date == null)
     .map((task) => mapTask(task))
@@ -230,6 +250,9 @@ export function selectDailyAgendaItems(
   const dueSubtasks = mappedSubtasks
     .filter((subtask) => subtask.dueDate === date)
     .sort((first, second) => compareAgendaItems(first, second, listOrder));
+  const overdueSubtasks = mappedSubtasks
+    .filter((subtask) => subtask.dueDate !== null && subtask.dueDate < date)
+    .sort((first, second) => first.dueDate!.localeCompare(second.dueDate!) || compareAgendaItems(first, second, listOrder));
   const undatedSubtasks = mappedSubtasks
     .filter((subtask) => subtask.dueDate === null)
     .sort((first, second) => compareAgendaItems(first, second, listOrder));
@@ -252,14 +275,18 @@ export function selectDailyAgendaItems(
       })),
   ].sort((first, second) => compareUpcomingItems(first, second, listOrder)).slice(0, 3);
 
-  return { dueTasks, dueSubtasks, upcomingItems, undatedTasks, undatedSubtasks };
+  return { dueTasks, dueSubtasks, overdueTasks, overdueSubtasks, upcomingItems, undatedTasks, undatedSubtasks };
 }
 
 export async function loadDailyAgendaItems(userId: string, date: string): Promise<DailyAgendaItems> {
   const { db } = getRuntime();
+  // The agenda often runs before the app is opened, so create today's routine
+  // days and close yesterday's first.
+  const reconciled = await db.rpc("reconcile_routine_occurrences", { p_request_user_id: userId });
+  if (reconciled.error) throw reconciled.error;
   const [listsResult, tasksResult, subtasksResult] = await Promise.all([
     readAllPages<Record<string, unknown>>((from, to) => db.from("lists").select("id,name,sort_order").eq("user_id", userId).is("archived_at", null).order("sort_order").order("id").range(from, to)),
-    readAllPages<Record<string, unknown>>((from, to) => db.from("tasks").select("id,list_id,title,due_date,due_time,sort_order,is_completed").eq("user_id", userId).eq("is_completed", false).order("id").range(from, to)),
+    readAllPages<Record<string, unknown>>((from, to) => db.from("tasks").select("id,list_id,title,due_date,due_time,sort_order,is_completed,routine_id,occurrence_status").eq("user_id", userId).eq("is_completed", false).or("routine_id.is.null,occurrence_status.eq.pending").order("id").range(from, to)),
     readAllPages<Record<string, unknown>>((from, to) => db.from("subtasks").select("id,task_id,title,due_date,sort_order,is_completed").eq("user_id", userId).eq("is_completed", false).order("id").range(from, to)),
   ]);
   const firstError = listsResult.error ?? tasksResult.error ?? subtasksResult.error;
@@ -270,44 +297,6 @@ export async function loadDailyAgendaItems(userId: string, date: string): Promis
     (tasksResult.data ?? []) as Array<Record<string, unknown>>,
     (subtasksResult.data ?? []) as Array<Record<string, unknown>>,
   );
-}
-
-async function claimDelivery(userId: string, deliveryKey: string) {
-  const { db } = getRuntime();
-  const attempt = await db.from("notification_deliveries").insert({
-    user_id: userId,
-    reminder_id: null,
-    channel: "poke",
-    delivery_key: deliveryKey,
-    status: "delivering",
-    attempt_count: 1,
-  }).select("id,status,attempt_count,updated_at").maybeSingle();
-
-  if (!attempt.error && attempt.data) return { delivery: attempt.data, skipped: null };
-  if (attempt.error?.code !== "23505") throw attempt.error ?? new Error("Could not start daily agenda delivery.");
-
-  const existingResult = await db.from("notification_deliveries")
-    .select("id,status,attempt_count,updated_at")
-    .eq("delivery_key", deliveryKey)
-    .maybeSingle();
-  if (existingResult.error) throw existingResult.error;
-  const existing = existingResult.data;
-  if (!existing) throw new Error("Sticky could not recover the daily agenda delivery record.");
-  if (existing.status === "delivered") return { delivery: null, skipped: "already_delivered" };
-  const updatedAt = Date.parse(String(existing.updated_at));
-  if (existing.status === "delivering" && Number.isFinite(updatedAt) && Date.now() - updatedAt < DELIVERY_STALE_AFTER_MS) {
-    return { delivery: null, skipped: "already_delivering" };
-  }
-
-  const claim = await db.from("notification_deliveries").update({
-    status: "delivering",
-    attempt_count: Number(existing.attempt_count ?? 0) + 1,
-    error_code: null,
-    error_message: null,
-  }).eq("id", existing.id).eq("updated_at", existing.updated_at)
-    .select("id,status,attempt_count,updated_at").maybeSingle();
-  if (claim.error) throw claim.error;
-  return claim.data ? { delivery: claim.data, skipped: null } : { delivery: null, skipped: "claimed_elsewhere" };
 }
 
 export async function deliverDailyAgenda(userId: string, input: DailyAgendaDeliveryInput) {
@@ -338,6 +327,8 @@ export async function deliverDailyAgenda(userId: string, input: DailyAgendaDeliv
     const counts = {
       dueTasks: items.dueTasks.length,
       dueSubtasks: items.dueSubtasks.length,
+      overdueTasks: items.overdueTasks.length,
+      overdueSubtasks: items.overdueSubtasks.length,
       upcomingItems: items.upcomingItems.length,
       undatedTasks: items.undatedTasks.length,
       undatedSubtasks: items.undatedSubtasks.length,
@@ -392,7 +383,7 @@ export function dailyAgendaScheduleFromRow(
     time,
     timezone,
     scheduleVersion: Number(row.daily_agenda_schedule_version ?? 1),
-    workflowRunId: row.daily_agenda_workflow_run_id ? String(row.daily_agenda_workflow_run_id) : null,
+    workflowRunId: row.daily_agenda_workflow_run_id ? String(row.daily_agenda_workflow_run_id).split("@")[0] : null,
     lastSentOn: row.daily_agenda_last_sent_on ? String(row.daily_agenda_last_sent_on) : null,
     lastSentAt: row.daily_agenda_last_sent_at ? String(row.daily_agenda_last_sent_at) : null,
     nextRunDate: next.localDate,

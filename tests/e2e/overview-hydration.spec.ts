@@ -22,3 +22,15 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test("overview reports today's progress and closes with Escape", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".save-status")).toContainText("Local demo saved");
+  await page.getByRole("button", { name: "Open command deck overview" }).click();
+  const deck = page.getByRole("dialog", { name: "Command deck overview" });
+  await expect(deck.locator(".deck-core-caption")).toHaveText(/^(\d+ of \d+ done today|Nothing due today)$/);
+  await page.keyboard.press("Shift+Tab");
+  expect(await deck.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(deck).toHaveCount(0);
+});

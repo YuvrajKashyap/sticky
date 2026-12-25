@@ -63,6 +63,18 @@ describe("Google connection browser binding", () => {
     expect(Buffer.from(state.split(".")[0], "base64url").toString()).not.toContain(nonce);
   });
 
+  it.each([["access_denied", "cancelled"], ["server_error", "failed"]])("returns to Sticky with a message after Google reports %s", async (error, outcome) => {
+    const { response } = await initiate();
+    const result = await app.request(`${origin}/api/webhooks/google/oauth?error=${error}`, {
+      headers: { Cookie: response.headers.get("set-cookie")!.split(";", 1)[0] },
+    });
+    expect(result.status).toBe(302);
+    expect(result.headers.get("location")).toBe(`${origin}/?settings=integrations&google=${outcome}`);
+    expect(result.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(provider.exchange).not.toHaveBeenCalled();
+    expect(linked).toEqual([]);
+  });
+
   it.each(["missing", "wrong browser"])("rejects %s binding before exchanging a code or linking an account", async (binding) => {
     const { response, state } = await initiate();
     const cookieName = response.headers.get("set-cookie")?.split("=")[0] ?? "sticky_google_oauth";
@@ -88,6 +100,14 @@ describe("Google connection browser binding", () => {
     expect(linked).toHaveLength(1);
     expect(linked[0]).toMatchObject({ user_id: "sticky-user", provider_account_id: "google-user" });
     expect(result.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
+  it("returns to Sticky with a message when Google refuses the code", async () => {
+    provider.exchange.mockRejectedValueOnce(new Error("invalid_grant"));
+    const { response, state } = await initiate();
+    const result = await callback(state, response.headers.get("set-cookie")?.split(";", 1)[0]);
+    expect(result.headers.get("location")).toBe(`${origin}/?settings=integrations&google=failed`);
+    expect(linked).toEqual([]);
   });
 
   it("does not initiate an account connection with an agent credential", async () => {

@@ -1,0 +1,584 @@
+/* ----------------------------------------------------------------------
+   14 · Connections & reminders
+   ---------------------------------------------------------------------- */
+
+.connections-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(440px, 100%);
+  max-height: min(720px, calc(calc(100 * var(--vh)) - 32px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(28px) saturate(150%);
+  box-shadow: var(--paper-ring), var(--shadow-float);
+  animation: pop-in 0.26s var(--ease-out) both;
+}
+
+.connections-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.connections-head span {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.connections-head h3 {
+  font-size: 1.15rem;
+  font-weight: 900;
+}
+
+.connection-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-paper);
+}
+
+.connection-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+
+.connection-icon.poke {
+  color: var(--violet-ink);
+  background: var(--violet-tint);
+}
+
+.connection-icon.codex {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.connection-icon.push {
+  color: var(--sky-ink);
+  background: var(--sky-tint);
+}
+
+.connection-icon.agenda {
+  color: var(--mint-ink);
+  background: var(--mint-tint);
+}
+
+.connection-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.connection-copy strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.connection-copy small {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.connection-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.connection-refresh-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent-ink) 16%, transparent);
+  font-size: 0.76rem;
+  font-weight: 800;
+  transition: transform var(--speed-fast) var(--ease-out), background var(--speed-fast) var(--ease-out);
+}
+
+.connection-refresh-button:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent-soft) 76%, var(--accent-ink));
+}
+
+.connection-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: var(--ink-faint);
+  background: var(--surface-sunken);
+}
+
+.connection-icon-button:hover {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.connection-inline-form {
+  display: flex;
+}
+
+.connection-primary,
+.connection-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 11px;
+  font-weight: 800;
+  font-size: 0.82rem;
+  transition: transform var(--speed-fast) var(--ease-out), box-shadow var(--speed) var(--ease-out),
+    background var(--speed-fast) var(--ease-out);
+}
+
+.connection-primary {
+  color: var(--on-accent);
+  background: linear-gradient(140deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  box-shadow: 0 5px 14px rgba(var(--accent-rgb), 0.3);
+}
+
+.connection-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.connection-secondary {
+  color: var(--ink);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+
+.connection-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+}
+
+.connection-setup p {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.connection-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.connection-token code {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-token button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+}
+
+.connection-token button:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.connection-setup-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.daily-agenda-row {
+  box-shadow: var(--shadow-paper), inset 3px 0 0 color-mix(in srgb, var(--mint-ink) 68%, transparent);
+}
+
+.daily-agenda-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 7px 10px;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  font-size: 0.74rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.daily-agenda-toggle input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-deep);
+}
+
+.daily-agenda-settings {
+  background: color-mix(in srgb, var(--mint-tint) 62%, var(--surface-raised));
+}
+
+.daily-agenda-settings > p {
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+
+.daily-agenda-fields {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.72fr) minmax(0, 1.5fr);
+  gap: 10px;
+}
+
+.daily-agenda-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.daily-agenda-fields label > span {
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.daily-agenda-fields input,
+.daily-agenda-fields select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.daily-agenda-fields input:focus,
+.daily-agenda-fields select:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent-bright) 52%, transparent);
+  outline-offset: 1px;
+}
+
+.daily-agenda-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger-ink) !important;
+}
+
+.daily-agenda-warning svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+@media (max-width: 520px) {
+  .daily-agenda-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .daily-agenda-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .daily-agenda-row .connection-copy {
+    min-width: calc(100% - 54px);
+  }
+
+  .daily-agenda-toggle {
+    margin-left: 54px;
+  }
+}
+
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+/* Reminder card */
+.reminder-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin: -10px 0;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-align: left;
+  transition: color var(--speed-fast) var(--ease-out);
+}
+
+.reminder-toggle > svg:first-child {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.reminder-toggle.on > svg:first-child {
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.7));
+}
+
+.reminder-toggle span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminder-toggle.on span {
+  color: var(--ink);
+}
+
+.reminder-toggle > svg:last-child {
+  flex: none;
+  transition: transform var(--speed) var(--ease-out);
+}
+
+.reminder-toggle[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.reminder-toggle:hover {
+  color: var(--ink);
+}
+
+.reminder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reminder-message.failed {
+  color: var(--danger-ink);
+}
+
+/* 44px of reach around controls that keep their size. */
+.reminder-presets button,
+.reminder-offset button,
+.reminder-add,
+.scheduled-reminder-actions button {
+  position: relative;
+}
+
+.reminder-presets button::before,
+.reminder-offset button::before,
+.reminder-add::before,
+.scheduled-reminder-actions button::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+
+.scheduled-reminder-actions button::before {
+  inset: -8px;
+}
+
+.reminder-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reminder-presets button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reminder-offset {
+  display: grid;
+  grid-template-columns: auto minmax(54px, 72px) auto auto;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.reminder-offset input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--surface-sunken);
+  font: inherit;
+  outline: none;
+}
+
+.reminder-offset input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+}
+
+.reminder-offset button {
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  color: var(--accent-ink);
+  background: var(--surface-raised);
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.reminder-offset button:disabled,
+.reminder-offset input:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* Reminder custom time — same glass calendar/time grid as the due picker */
+.reminder-scheduler {
+  flex: none;
+  gap: 8px;
+}
+
+.reminder-scheduler .scheduler-chip {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 0.72rem;
+}
+
+.reminder-add {
+  margin-left: auto;
+  flex: none;
+  padding: 7px 15px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.76rem;
+  color: var(--on-accent);
+  background: linear-gradient(140deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.3);
+  transition: transform var(--speed-fast) var(--ease-out), box-shadow var(--speed) var(--ease-out),
+    opacity var(--speed-fast) var(--ease-out);
+}
+
+.reminder-add:disabled {
+  opacity: 0.45;
+  color: var(--ink-faint);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.reminder-add:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 18px rgba(var(--accent-rgb), 0.42);
+}
+
+.scheduled-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.scheduled-reminder small {
+  font-weight: 800;
+  color: var(--accent-ink);
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+}
+
+.scheduled-reminder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scheduled-reminder-actions button {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  place-items: center;
+  color: var(--ink-soft);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.scheduled-reminder-actions button:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  transform: translateY(-1px);
+}
+
+.scheduled-reminder-actions button:disabled {
+  cursor: wait;
+  opacity: 0.45;
+}
+
+.reminder-message {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--success);
+}

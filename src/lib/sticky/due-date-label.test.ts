@@ -12,10 +12,12 @@ describe("relative due-date labels", () => {
     expect(relativeDueDateLabel(yesterday, now)).toBe("Yesterday");
   });
 
-  it("preserves Today and leaves older/future dates to the existing formatter", () => {
+  it("labels Today and Tomorrow and leaves other dates to the existing formatter", () => {
     const now = new Date(2026, 9, 15, 12);
     expect(relativeDueDateLabel("2026-10-15", now)).toBe("Today");
     expect(relativeDueDateLabel("2026-10-13", now)).toBeNull();
-    expect(relativeDueDateLabel("2026-10-16", now)).toBeNull();
+    expect(relativeDueDateLabel("2026-10-16", now)).toBe("Tomorrow");
+    expect(relativeDueDateLabel("2027-01-01", new Date(2026, 11, 31, 23, 59))).toBe("Tomorrow");
+    expect(relativeDueDateLabel("2026-10-17", now)).toBeNull();
   });
 });

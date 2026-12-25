@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idSchema, versionSchema } from "./api";
 import { stickyColorSchema } from "./lists";
+import { timeZoneSchema } from "./timezone";
 
 export const taskDtoSchema = z.object({
   id: idSchema,
@@ -46,7 +47,7 @@ export const createTaskSchema = z.object({
   color: stickyColorSchema.default("sun"),
   dueDate: z.iso.date().nullable().default(null),
   dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().default(null),
-  timezone: z.string().min(1).max(100).default("America/Chicago"),
+  timezone: timeZoneSchema.default("America/Chicago"),
   sortOrder: z.number().int().min(0).optional(),
 });
 
@@ -57,13 +58,16 @@ export const updateTaskSchema = z.object({
   color: stickyColorSchema.optional(),
   dueDate: z.iso.date().nullable().optional(),
   dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).nullable().optional(),
-  timezone: z.string().min(1).max(100).optional(),
+  timezone: timeZoneSchema.optional(),
 });
 
 export const moveTaskSchema = z.object({
   targetListId: idSchema,
   version: versionSchema,
 });
+
+/** For a repeating task: one day only, or stop the routine and keep its past days. */
+export const deleteTaskScopeSchema = z.enum(["occurrence", "routine"]);
 
 export const completeTaskSchema = z.object({ version: versionSchema });
 export const reorderTasksSchema = z.object({
@@ -89,6 +93,7 @@ export const reorderSubtasksSchema = z.object({
   subtaskIds: z.array(idSchema).min(1),
 });
 
+export type DeleteTaskScope = z.infer<typeof deleteTaskScopeSchema>;
 export type TaskDto = z.infer<typeof taskDtoSchema>;
 export type SubtaskDto = z.infer<typeof subtaskDtoSchema>;
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;

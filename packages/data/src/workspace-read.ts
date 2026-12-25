@@ -3,7 +3,7 @@ import type { DataRow } from "./mappers";
 import { readAllPages } from "./pagination";
 
 export type WorkspaceRecords = {
-  lists: DataRow[]; tasks: DataRow[]; subtasks: DataRow[]; recurrenceRules: DataRow[];
+  lists: DataRow[]; tasks: DataRow[]; subtasks: DataRow[]; recurrenceRules: DataRow[]; pausedRoutines: DataRow[];
   preferences: DataRow | null; userState: DataRow | null;
   history: { completedCounts: Record<string, number>; loadedCounts: Record<string, number>; loadedListIds: string[] };
 };
@@ -59,6 +59,19 @@ export async function readWorkspaceRecords(db: StickySupabaseClient, userId: str
   const rules = await readAllPages<DataRow>((from, to) => db.from("task_recurrence_rules").select("*").eq("user_id", userId).order("id").range(from, to));
   if (rules.error) throw new Error(rules.error.message);
   const recurrenceRules = rules.data ?? [];
+  // A paused routine has no dated task on the board, so its name and list come
+  // from the template that will create the next one.
+  const pausedRules = new Map(recurrenceRules.filter(rule => rule.paused).map(rule => [String(rule.id), rule]));
+  const pausedRoutines: DataRow[] = [];
+  if (pausedRules.size) {
+    const templates = await readAllPages<DataRow>((from, to) => db.from("routine_templates").select("id,list_id,template").eq("user_id", userId).eq("retired", false).order("id").range(from, to));
+    if (templates.error) throw new Error(templates.error.message);
+    for (const row of templates.data ?? []) {
+      const rule = pausedRules.get(String(row.id));
+      const template = row.template as { title: string; color: string };
+      if (rule) pausedRoutines.push({ id: row.id, list_id: row.list_id, title: template.title, color: template.color, frequency: rule.frequency, updated_at: rule.updated_at });
+    }
+  }
   // Bound IN filters as well as result pages; a large workspace must not exceed
   // URL limits when loading the children of its active tasks.
   for (let offset = 0; offset < tasks.length; offset += 100) {
@@ -70,7 +83,7 @@ export async function readWorkspaceRecords(db: StickySupabaseClient, userId: str
     subtasks.push(...(results[0].data ?? []));
   }
   return {
-    lists, tasks, subtasks, recurrenceRules, preferences, userState,
+    lists, tasks, subtasks, recurrenceRules, pausedRoutines, preferences, userState,
     history: {
       completedCounts: Object.fromEntries(counts),
       loadedCounts: Object.fromEntries(lists.map(list => [String(list.id), tasks.filter(task => task.list_id === list.id && task.is_completed).length])),
